@@ -62,6 +62,9 @@ function _setXhrHeaders(xhr, headers) {
 class DatasetteFileUpload extends HTMLElement {
   connectedCallback() {
     this._source = this.getAttribute('source');
+    // Who a shared file here reaches, and what new uploads start as
+    this._audience = this.getAttribute('audience') || 'the people this source is shared with';
+    this._state = this.getAttribute('default-state') === 'shared' ? 'shared' : 'private';
     this._files = []; // {file, status, progress, error, fileId}
     this._uploading = false;
     this._thumbUrls = new WeakMap(); // file -> cached object URL
@@ -188,8 +191,20 @@ class DatasetteFileUpload extends HTMLElement {
       <ul class="dsf-file-list"></ul>
       <div class="dsf-upload-actions" style="display:none">
         <button class="dsf-upload-btn">Upload</button>
+        <label class="dsf-state-choice">
+          <select class="dsf-state-select">
+            <option value="private">Private: only you can see these files</option>
+            <option value="shared"></option>
+          </select>
+        </label>
       </div>
     `;
+
+    // The audience comes from an attribute, so set it as text, not markup
+    const stateSelect = this.querySelector('.dsf-state-select');
+    stateSelect.options[1].textContent = `Shared: visible to ${this._audience}`;
+    stateSelect.value = this._state;
+    stateSelect.addEventListener('change', () => { this._state = stateSelect.value; });
 
     const dropArea = this.querySelector('.dsf-upload-area');
     const fileInput = this.querySelector('input[type="file"]');
@@ -364,6 +379,7 @@ class DatasetteFileUpload extends HTMLElement {
             filename: entry.file.name,
             content_type: entry.file.type || 'application/octet-stream',
             size: entry.file.size,
+            state: this._state,
           }),
         });
         if (!prepResp.ok) {

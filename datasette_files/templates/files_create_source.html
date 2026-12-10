@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Create a source{% endblock %}
+
+{% block content %}
+<h1>Create a source</h1>
+
+<p>A source is a place to keep the files for one project. You decide who its shared files reach.</p>
+
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+
+<form method="post" action="{{ urls.path('/-/files/-/create-source') }}">
+    <p>
+        <label for="source-slug">Short name</label><br>
+        <input type="text" id="source-slug" name="slug" value="{{ values.slug }}" required pattern="[a-z0-9][a-z0-9-]*" maxlength="63" placeholder="foia-city-hall">
+        <br><small>Lowercase letters, numbers and hyphens. It appears in URLs and cannot be changed or reused.</small>
+    </p>
+    <p>
+        <label for="source-label">Title</label><br>
+        <input type="text" id="source-label" name="label" value="{{ values.label }}" placeholder="City Hall FOIA responses" style="width: 24em;">
+    </p>
+    <p>
+        <label for="source-audience">Shared files in this source are visible to</label><br>
+        <select id="source-audience" name="audience">
+            {% for value, label in audiences %}
+            <option value="{{ value }}"{% if value == values.audience %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </p>
+    <p>
+        <label for="source-default-state">New uploads start out</label><br>
+        <select id="source-default-state" name="default_state">
+            <option value="shared"{% if values.default_state == "shared" %} selected{% endif %}>Shared with the audience above</option>
+            <option value="private"{% if values.default_state == "private" %} selected{% endif %}>Private to whoever uploaded them</option>
+        </select>
+    </p>
+    <p><button type="submit">Create source</button></p>
+</form>
+{% endblock %}

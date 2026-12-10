@@ -35,7 +35,7 @@
 </div>
 {% endif %}
 
-<table>
+<table class="rows-and-columns">
     <tr><th>File ID</th><td>{{ file.id }}</td></tr>
     <tr><th>Filename</th><td>{{ file.filename }}</td></tr>
     <tr><th>Content Type</th><td>{{ file.content_type or "unknown" }}</td></tr>
@@ -46,8 +46,106 @@
     {% if file.uploaded_by %}
     <tr><th>Uploaded By</th><td>{{ file.uploaded_by }}</td></tr>
     {% endif %}
+    <tr><th>Owner</th><td>{% if file.owner_id %}{{ file.owner_id }}{% if is_owner %} (you){% endif %}{% else %}<em>No owner</em>{% endif %}</td></tr>
+    <tr><th>Source</th><td><a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_label or file.source_slug }}</a></td></tr>
     <tr><th>Created</th><td>{{ file.created_at }}</td></tr>
 </table>
+
+<h2>Sharing</h2>
+<style>
+.dsf-sharing { border: 1px solid #ddd; border-radius: 6px; padding: 0.8em 1em; max-width: 46em; }
+.dsf-sharing.dsf-private { background: #FFFBEB; border-color: #FDE68A; }
+.dsf-sharing.dsf-shared { background: #F0FDF4; border-color: #BBF7D0; }
+.dsf-sharing p { margin: 0.3em 0; }
+.dsf-danger { color: #B91C1C; }
+</style>
+<div class="dsf-sharing dsf-{{ file.state }}" id="file-sharing" data-file-id="{{ file.id }}">
+{% if file.state == "private" %}
+    <p><strong>Private.</strong> Only {{ "you" if is_owner else (file.owner_id or "files admins") }} can see this file. Anyone else who comes across it in a table sees "File not shared with you".</p>
+    {% if can_edit %}<p><button type="button" data-set-state="shared">Share with {{ audience_description }}</button></p>{% endif %}
+{% else %}
+    <p><strong>Shared.</strong> Visible to {{ audience_description }}. They can find it in search and attach it to tables.</p>
+    {% if can_edit %}<p><button type="button" data-set-state="private">Make private</button></p>{% endif %}
+{% endif %}
+</div>
+
+{% if can_transfer or can_delete %}
+<h2>Ownership</h2>
+{% if can_transfer %}
+<form id="file-transfer-form" data-file-id="{{ file.id }}">
+    <p>
+        <label for="file-new-owner">Give this file to</label>
+        <input type="text" id="file-new-owner" name="owner_id" placeholder="actor ID" required>
+        <button type="submit">Transfer</button>
+        {% if is_admin and file.owner_id %}<button type="button" id="file-remove-owner">Remove owner</button>{% endif %}
+    </p>
+    <p><small>The new owner controls who sees this file and can delete it. You will only still see it if it is shared.</small></p>
+</form>
+{% endif %}
+{% if can_delete %}
+<p><button type="button" class="dsf-danger" id="file-delete" data-file-id="{{ file.id }}">Delete this file</button></p>
+{% endif %}
+{% endif %}
+<p id="file-action-error" class="message-error" hidden></p>
+
+<script>
+(function () {
+  var base = {{ urls.path('/-/files/')|tojson }};
+  var errorEl = document.getElementById("file-action-error");
+  async function post(path, body) {
+    errorEl.hidden = true;
+    var resp = await fetch(base + path, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body || {})
+    });
+    var data = await resp.json().catch(function () { return null; });
+    if (!resp.ok || !data || data.ok === false) {
+      errorEl.textContent = (data && data.errors && data.errors[0]) || ("Request failed (" + resp.status + ")");
+      errorEl.hidden = false;
+      return null;
+    }
+    return data;
+  }
+  document.querySelectorAll("[data-set-state]").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      var state = button.dataset.setState;
+      if (state === "private" && !confirm("Make this file private? Other people looking at a table or page that references it will see \"File not shared with you\".")) {
+        return;
+      }
+      var fileId = document.getElementById("file-sharing").dataset.fileId;
+      if (await post(fileId + "/-/update", {update: {state: state}})) { location.reload(); }
+    });
+  });
+  var transferForm = document.getElementById("file-transfer-form");
+  if (transferForm) {
+    transferForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var owner = document.getElementById("file-new-owner").value.trim();
+      if (!owner || !confirm("Give this file to " + owner + "?")) { return; }
+      if (await post(transferForm.dataset.fileId + "/-/transfer", {owner_id: owner})) {
+        location.href = base.replace(/\/$/, "");
+      }
+    });
+    var removeOwner = document.getElementById("file-remove-owner");
+    if (removeOwner) {
+      removeOwner.addEventListener("click", async function () {
+        if (!confirm("Leave this file with no owner? Only files admins and the source's owner will manage it.")) { return; }
+        if (await post(transferForm.dataset.fileId + "/-/transfer", {owner_id: null})) { location.reload(); }
+      });
+    }
+  }
+  var deleteButton = document.getElementById("file-delete");
+  if (deleteButton) {
+    deleteButton.addEventListener("click", async function () {
+      if (!confirm("Delete this file? This cannot be undone.")) { return; }
+      if (await post(deleteButton.dataset.fileId + "/-/delete")) {
+        location.href = base.replace(/\/$/, "");
+      }
+    });
+  }
+})();
+</script>
 
 {% if file.content_type and file.content_type.startswith("image/") %}
 <p><img src="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}" alt="{{ file.filename }}" style="max-width: 600px;"></p>
@@ -61,5 +159,23 @@
 <p>{{ file.search_text }}</p>
 {% else %}
 <p><em>No search text set.</em></p>
+{% endif %}
+
+{% if history %}
+<h2>History</h2>
+<table class="rows-and-columns">
+    <thead><tr><th>When</th><th>Change</th><th>From</th><th>To</th><th>By</th></tr></thead>
+    <tbody>
+        {% for entry in history %}
+        <tr>
+            <td>{{ entry.created_at }}</td>
+            <td>{{ "Ownership" if entry.operation == "transferred" else "Sharing" }}</td>
+            <td>{{ entry.old_value or "no owner" }}</td>
+            <td>{{ entry.new_value or "no owner" }}</td>
+            <td>{{ entry.operation_by or "" }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
 {% endif %}
 {% endblock %}

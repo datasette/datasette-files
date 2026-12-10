@@ -46,6 +46,36 @@ def _make_datasette(
     return Datasette(**kwargs)
 
 
+# Every file has an owner, so nearly every test needs a signed-in actor.
+DEFAULT_ACTOR = {"id": "tester"}
+# Pass cookies=ANONYMOUS to make a request as a logged-out visitor.
+ANONYMOUS = {}
+
+
+@pytest.fixture(autouse=True)
+def signed_in_by_default(monkeypatch):
+    """Sign test-client requests in as DEFAULT_ACTOR unless told otherwise.
+
+    A test signs in as someone else by passing ``cookies=actor_cookies(ds,
+    "alice")``, or makes a logged-out request with ``cookies=ANONYMOUS``.
+    """
+    from datasette.app import DatasetteClient
+
+    original = DatasetteClient._request
+
+    async def _request(self, method, path, **kwargs):
+        if "cookies" not in kwargs and "actor" not in kwargs:
+            kwargs["cookies"] = {"ds_actor": self.actor_cookie(DEFAULT_ACTOR)}
+        return await original(self, method, path, **kwargs)
+
+    monkeypatch.setattr(DatasetteClient, "_request", _request)
+
+
+def actor_cookies(ds, actor_id):
+    """Cookies that sign a request in as ``actor_id``."""
+    return {"ds_actor": ds.client.actor_cookie({"id": actor_id})}
+
+
 @pytest.fixture
 def datasette_with_files(upload_dir):
     """Datasette with a filesystem source but no browse permissions (default deny)."""
@@ -106,18 +136,29 @@ async def _upload_file(
     filename="test.txt",
     content=b"Hello from test!",
     content_type="text/plain",
+    actor_id=None,
+    state=None,
 ):
-    """Helper to upload a file via the prepare/upload/complete API."""
+    """Helper to upload a file via the prepare/upload/complete API.
+
+    Uploads as DEFAULT_ACTOR unless ``actor_id`` is given. ``state`` is
+    "private" or "shared"; left out, the source's default applies.
+    """
+    extra = {}
+    if actor_id is not None:
+        extra["cookies"] = actor_cookies(ds, actor_id)
+    prepare_body = {
+        "filename": filename,
+        "content_type": content_type,
+        "size": len(content),
+    }
+    if state is not None:
+        prepare_body["state"] = state
     prepare = await ds.client.post(
         f"/-/files/upload/{source}/-/prepare",
-        content=json.dumps(
-            {
-                "filename": filename,
-                "content_type": content_type,
-                "size": len(content),
-            }
-        ),
+        content=json.dumps(prepare_body),
         headers={"Content-Type": "application/json"},
+        **extra,
     )
     assert prepare.status_code == 200, prepare.text
     prepare_data = prepare.json()
@@ -137,6 +178,7 @@ async def _upload_file(
             b"--boundary--\r\n"
         ),
         headers={"Content-Type": "multipart/form-data; boundary=boundary"},
+        **extra,
     )
     assert upload.status_code == 200, upload.text
 
@@ -144,6 +186,7 @@ async def _upload_file(
         f"/-/files/upload/{source}/-/complete",
         content=json.dumps({"upload_token": prepare_data["upload_token"]}),
         headers={"Content-Type": "application/json"},
+        **extra,
     )
     assert complete.status_code == 201, complete.text
     file_data = complete.json()["file"]

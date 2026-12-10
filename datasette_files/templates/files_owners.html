@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}File owners{% endblock %}
+
+{% block content %}
+<h1>File owners</h1>
+
+<p><a href="{{ urls.path('/-/files') }}">Back to files</a></p>
+
+{% if owners %}
+<table class="rows-and-columns">
+    <thead>
+        <tr>
+            <th>Owner</th>
+            <th>Files</th>
+            <th>Private</th>
+            <th>Shared</th>
+            <th>Total size</th>
+            <th>Latest upload</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for owner in owners %}
+        <tr>
+            <td>{% if owner.owner_id %}{{ owner.owner_id }}{% if owner.name %} <small>({{ owner.name }})</small>{% endif %}{% else %}<em>No owner</em>{% endif %}</td>
+            <td>{{ owner.total }}</td>
+            <td>{{ owner.private }}</td>
+            <td>{{ owner.shared }}</td>
+            <td>{{ owner.total_size }} bytes</td>
+            <td>{{ owner.latest }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No files have been uploaded yet.</p>
+{% endif %}
+
+<h2>Reassign files</h2>
+
+<p>Move every file owned by one person to someone else, for example when they leave. Private files stay private, and become visible to the new owner.</p>
+
+<form method="post" action="{{ urls.path('/-/files/owners/-/reassign') }}" id="reassign-form">
+    <p>
+        <label for="from-owner">From</label>
+        <select id="from-owner" name="from_owner_id">
+            {% for owner in owners %}
+            <option value="{{ owner.owner_id or '' }}" data-private="{{ owner.private }}" data-total="{{ owner.total }}">{{ owner.owner_id or "No owner" }} ({{ owner.total }} file{{ "" if owner.total == 1 else "s" }}, {{ owner.private }} private)</option>
+            {% endfor %}
+        </select>
+        <label for="to-owner">to</label>
+        <input type="text" id="to-owner" name="to_owner_id" placeholder="actor ID, or leave empty for no owner" list="known-owners" style="width: 20em;">
+        <datalist id="known-owners">
+            {% for owner in owners %}{% if owner.owner_id %}<option value="{{ owner.owner_id }}">{% endif %}{% endfor %}
+        </datalist>
+        <button type="submit">Reassign</button>
+    </p>
+</form>
+<script>
+document.getElementById("reassign-form").addEventListener("submit", function (event) {
+  var option = document.getElementById("from-owner").selectedOptions[0];
+  if (!option) { event.preventDefault(); return; }
+  var to = document.getElementById("to-owner").value.trim() || "no owner";
+  var message = "Reassign " + option.dataset.total + " file(s) to " + to + "? " +
+    option.dataset.private + " of them are private and will become visible to the new owner.";
+  if (!confirm(message)) { event.preventDefault(); }
+});
+</script>
+
+<h2>Recent changes</h2>
+{% if recent %}
+<table class="rows-and-columns">
+    <thead>
+        <tr><th>When</th><th>File</th><th>Change</th><th>From</th><th>To</th><th>By</th></tr>
+    </thead>
+    <tbody>
+        {% for entry in recent %}
+        <tr>
+            <td>{{ entry.created_at }}</td>
+            <td>{% if entry.filename %}<a href="{{ urls.path('/-/files/' ~ entry.file_id) }}">{{ entry.filename }}</a>{% else %}{{ entry.file_id }} <em>(deleted)</em>{% endif %}</td>
+            <td>{{ "Ownership" if entry.operation == "transferred" else "Sharing" }}</td>
+            <td>{{ entry.old_value or "no owner" }}</td>
+            <td>{{ entry.new_value or "no owner" }}</td>
+            <td>{{ entry.operation_by or "" }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>No ownership or sharing changes yet.</p>
+{% endif %}
+{% endblock %}

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from html import escape
 from typing import Optional
 from datasette import hookimpl, Response, NotFound, Forbidden
+from datasette.events import Event
 from datasette.column_types import ColumnType, SQLiteType
 from datasette.permissions import Action, PermissionSQL, Resource
 from datasette.plugins import pm
@@ -48,6 +49,7 @@ class UploadToken:
     used: bool = False
     content_received: bool = False
     actor: Optional[dict] = None
+    state: str = "private"
     file_meta: Optional[FileMetadata] = None
     actual_size: Optional[int] = None
 
@@ -71,6 +73,9 @@ BUILT_IN_STORAGE_TYPES = {"filesystem": FilesystemStorage}
 _sources = {}
 # Registry of source metadata: {slug: {slug, storage_type, source_id, ...}}
 _source_meta = {}
+# The storage backend that sources created at runtime live in, if the
+# operator has configured one: {"storage": instance, "storage_type": name}
+_runtime_storage = {}
 
 # Registry of thumbnail generators (populated in startup)
 _thumbnail_generators: list = []
@@ -369,7 +374,18 @@ CREATE TABLE IF NOT EXISTS datasette_files_sources (
     label TEXT,
     config TEXT DEFAULT '{}',
     last_sync_token TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Who manages this source. NULL for sources defined in datasette.yaml.
+    owner_id TEXT,
+    -- Who a 'shared' file in this source is shared with:
+    -- 'collaborators', 'members' (any signed-in user) or 'public'.
+    audience TEXT NOT NULL DEFAULT 'members',
+    -- State given to new uploads: 'private' or 'shared'.
+    default_state TEXT NOT NULL DEFAULT 'private',
+    -- Prepended to file paths, for sources that share one storage backend.
+    path_prefix TEXT NOT NULL DEFAULT '',
+    -- 1 if created through the UI/API rather than datasette.yaml.
+    is_runtime INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS datasette_files (
@@ -386,7 +402,23 @@ CREATE TABLE IF NOT EXISTS datasette_files (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     metadata TEXT DEFAULT '{}',
     search_text TEXT DEFAULT '',
+    -- The actor who controls this file. Starts as the uploader, can be
+    -- transferred. NULL means no owner: managed by the source owner and admins.
+    owner_id TEXT,
+    -- 'private' (owner only) or 'shared' (the source's audience).
+    state TEXT NOT NULL DEFAULT 'private',
     UNIQUE(source_id, path)
+);
+
+CREATE TABLE IF NOT EXISTS datasette_files_audit (
+    id INTEGER PRIMARY KEY,
+    file_id TEXT NOT NULL,
+    -- 'transferred' or 'state_changed'
+    operation TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    operation_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS _datasette_files_imports (
@@ -466,6 +498,37 @@ class FileColumnType(ColumnType):
         return _render_file_cell(datasette, value, column, table)
 
 
+# --- Ownership and sharing vocabulary ---
+
+STATE_PRIVATE = "private"
+STATE_SHARED = "shared"
+FILE_STATES = (STATE_PRIVATE, STATE_SHARED)
+
+AUDIENCE_COLLABORATORS = "collaborators"
+AUDIENCE_MEMBERS = "members"
+AUDIENCE_PUBLIC = "public"
+SOURCE_AUDIENCES = (AUDIENCE_COLLABORATORS, AUDIENCE_MEMBERS, AUDIENCE_PUBLIC)
+
+_SOURCE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def _public_allowed(datasette):
+    """Whether this instance lets sources be shared with logged-out visitors.
+
+    Set by the operator in datasette.yaml only. It defaults to off, in which
+    case no file is ever served to a logged-out visitor.
+    """
+    config = datasette.plugin_config("datasette-files") or {}
+    return bool(config.get("allow_public_sources"))
+
+
+def _actor_id(actor):
+    if not actor:
+        return None
+    actor_id = actor.get("id")
+    return None if actor_id is None else str(actor_id)
+
+
 # --- Resource and Action definitions ---
 
 
@@ -479,7 +542,7 @@ class FileSourceResource(Resource):
         super().__init__(parent=source_slug, child=None)
 
     @classmethod
-    async def resources_sql(cls, datasette, actor) -> str:
+    async def resources_sql(cls, datasette, actor=None) -> str:
         return "SELECT slug AS parent, NULL AS child FROM datasette_files_sources"
 
 
@@ -507,7 +570,7 @@ def register_actions():
         Action(
             name="files-browse",
             abbr="fb",
-            description="Browse and search files in a source",
+            description="See the shared files in a source",
             resource_class=FileSourceResource,
         ),
         Action(
@@ -517,9 +580,15 @@ def register_actions():
             resource_class=FileSourceResource,
         ),
         Action(
+            name="files-manage",
+            abbr="fm",
+            description="Change a source's settings and who it is shared with",
+            resource_class=FileSourceResource,
+        ),
+        Action(
             name="files-edit",
             abbr="fe",
-            description="Edit file metadata",
+            description="Edit a file's metadata and sharing state",
             resource_class=FileResource,
         ),
         Action(
@@ -527,6 +596,16 @@ def register_actions():
             abbr="fd",
             description="Delete files",
             resource_class=FileResource,
+        ),
+        Action(
+            name="files-create-source",
+            abbr="fcs",
+            description="Create new file sources",
+        ),
+        Action(
+            name="files-admin",
+            abbr="fa",
+            description="See and manage every file, and reassign ownership",
         ),
     ]
 
@@ -536,44 +615,71 @@ def register_column_types(datasette):
     return [FileColumnType]
 
 
+_SOURCE_ACTIONS = ("files-browse", "files-upload", "files-manage")
+_FILE_ACTIONS = ("files-edit", "files-delete")
+
+
 @hookimpl(specname="permission_resources_sql")
 def files_permission_resources_sql(datasette, actor, action):
-    """Provide permission rules for files-browse, files-upload, files-delete.
+    """Rules from datasette.yaml.
 
-    By default no access is granted. Permissions must be explicitly configured
-    via datasette.yaml permissions block.
+    Nothing is granted by config unless it is written there. The preferred
+    place is a ``permissions:`` block on the source itself (see below).
+    The root ``permissions:`` block is also read, in two patterns:
 
-    Supports two config patterns:
-
-    Global (all sources):
+    Global (every source, including ones created later in the UI):
         permissions:
-          files-browse: true
+          files-upload: true
 
     Per-source:
         permissions:
-          files-browse:
+          files-upload:
             my-source:
               allow: true
             secret-source:
               allow:
                 id: alice
     """
-    if action not in ("files-browse", "files-upload", "files-edit", "files-delete"):
-        return None
-
-    config = datasette.config or {}
-    permissions_config = config.get("permissions") or {}
-    action_config = permissions_config.get(action)
-    if action_config is None:
+    if action not in _SOURCE_ACTIONS + _FILE_ACTIONS:
         return None
 
     from datasette.utils import actor_matches_allow
 
+    config = datasette.config or {}
     rules = []
     params = {}
 
+    # A source can carry its own permissions block, the same way a database
+    # or table does in datasette.yaml:
+    #
+    #     sources:
+    #       my-source:
+    #         permissions:
+    #           files-upload:
+    #             id: alice
+    plugin_config = datasette.plugin_config("datasette-files") or {}
+    for source_slug, source_def in (plugin_config.get("sources") or {}).items():
+        source_permissions = (source_def or {}).get("permissions") or {}
+        if action not in source_permissions:
+            continue
+        allowed = actor_matches_allow(actor, source_permissions[action])
+        i = len(rules)
+        rules.append(
+            f"SELECT :dfp_parent_{i} AS parent, NULL AS child, :dfp_allow_{i} AS allow, :dfp_reason_{i} AS reason"
+        )
+        params[f"dfp_parent_{i}"] = source_slug
+        params[f"dfp_allow_{i}"] = 1 if allowed else 0
+        params[f"dfp_reason_{i}"] = (
+            f"datasette-files source config {'allow' if allowed else 'deny'} for {action} on {source_slug}"
+        )
+
+    permissions_config = config.get("permissions") or {}
+    action_config = permissions_config.get(action)
+
     # Check if this is a simple allow block (global) or a per-source dict
-    if isinstance(action_config, bool) or (
+    if action_config is None:
+        pass
+    elif isinstance(action_config, bool) or (
         isinstance(action_config, dict)
         and ("id" in action_config or "unauthenticated" in action_config)
     ):
@@ -616,37 +722,376 @@ def files_permission_resources_sql(datasette, actor, action):
 
 
 @hookimpl(specname="permission_resources_sql")
-def files_owner_permissions_sql(datasette, actor, action):
-    """Grant file owners edit/delete permission on their own files.
+def files_ownership_permissions_sql(datasette, actor, action):
+    """Rules that come from ownership and from a source's audience.
 
-    Enabled via plugin config:
-        plugins:
-          datasette-files:
-            owners_can_edit: true
-            owners_can_delete: true
+    These only ever apply to signed-in actors. Logged-out visitors are
+    handled separately by :func:`_visibility`, which never consults the
+    permission system for them.
+
+    * The owner of a source may browse it, upload to it and manage it.
+    * A source whose audience is ``members`` (or ``public``) may be browsed
+      by any signed-in actor.
+    * The owner of a file may edit and delete it.
+    * A file with no owner may be edited and deleted by its source's owner.
     """
-    if action not in ("files-edit", "files-delete"):
-        return None
-    if not actor or not actor.get("id"):
-        return None
-
-    plugin_config = datasette.plugin_config("datasette-files") or {}
-    if action == "files-edit" and not plugin_config.get("owners_can_edit"):
-        return None
-    if action == "files-delete" and not plugin_config.get("owners_can_delete"):
+    actor_id = _actor_id(actor)
+    if actor_id is None:
         return None
 
-    return PermissionSQL(
-        sql="""
-            SELECT s.slug AS parent, f.id AS child,
-                   1 AS allow,
-                   'file owner' AS reason
+    if action in _SOURCE_ACTIONS:
+        rules = [
+            PermissionSQL(
+                sql="""
+                    SELECT slug AS parent, NULL AS child, 1 AS allow,
+                           'source owner' AS reason
+                    FROM datasette_files_sources
+                    WHERE owner_id = :dfown_actor_id
+                """,
+                params={"dfown_actor_id": actor_id},
+            )
+        ]
+        if action == "files-browse":
+            rules.append(
+                PermissionSQL(
+                    sql="""
+                        SELECT slug AS parent, NULL AS child, 1 AS allow,
+                               'source audience: ' || audience AS reason
+                        FROM datasette_files_sources
+                        WHERE audience IN ('members', 'public')
+                    """,
+                )
+            )
+        return rules
+
+    if action in _FILE_ACTIONS:
+        return PermissionSQL(
+            sql="""
+                SELECT s.slug AS parent, f.id AS child, 1 AS allow,
+                       'file owner' AS reason
+                FROM datasette_files f
+                JOIN datasette_files_sources s ON f.source_id = s.id
+                WHERE f.owner_id = :dfown_actor_id
+                UNION ALL
+                SELECT s.slug AS parent, f.id AS child, 1 AS allow,
+                       'owner of the source, for a file with no owner' AS reason
+                FROM datasette_files f
+                JOIN datasette_files_sources s ON f.source_id = s.id
+                WHERE f.owner_id IS NULL AND s.owner_id = :dfown_actor_id
+            """,
+            params={"dfown_actor_id": actor_id},
+        )
+
+    return None
+
+
+@hookimpl(optionalhook=True)
+def datasette_acl_roles(datasette):
+    """Let datasette-acl share a source with named people and groups.
+
+    Viewer sees the source's shared files, Editor can also upload, and
+    Manager can also change the source's settings and collaborators.
+    """
+    try:
+        from datasette_acl.roles import standard_roles
+    except ImportError:
+        return []
+    return standard_roles(
+        FileSourceResource.name,
+        view="files-browse",
+        edit="files-upload",
+        manage="files-manage",
+        descriptions={
+            "Viewer": "Can see the shared files in this source",
+            "Editor": "Can also upload files to this source",
+            "Manager": "Can also change its settings and who it is shared with",
+        },
+    )
+
+
+# --- The access rule ---
+#
+# Every endpoint that shows a file, or anything derived from one, goes
+# through _visibility(). There is no other place that decides who may see
+# a file.
+
+
+async def _is_admin(datasette, actor):
+    """Holders of files-admin see and manage every file."""
+    if _actor_id(actor) is None:
+        return False
+    return await datasette.allowed(action="files-admin", actor=actor)
+
+
+async def _allowed_source_slugs(datasette, actor, action):
+    """Slugs of the sources on which a signed-in actor holds ``action``."""
+    if _actor_id(actor) is None:
+        return []
+    db = datasette.get_internal_database()
+    resources_sql = await datasette.allowed_resources_sql(action=action, actor=actor)
+    rows = (await db.execute(resources_sql.sql, resources_sql.params)).rows
+    return [row["parent"] for row in rows]
+
+
+def _slug_params(prefix, slugs):
+    """Return (placeholders, params) for an ``IN (...)`` list of slugs."""
+    params = {f"{prefix}{i}": slug for i, slug in enumerate(slugs)}
+    placeholders = ", ".join(f":{key}" for key in params)
+    return placeholders, params
+
+
+async def _visibility(datasette, actor):
+    """Return ``(sql, params)`` selecting the files ``actor`` may view.
+
+    ``sql`` is a boolean expression over the aliases ``f``
+    (datasette_files) and ``s`` (datasette_files_sources).
+
+    The rule:
+
+    * A logged-out visitor sees a file only if it is shared, its source's
+      audience is ``public`` and the operator has set
+      ``allow_public_sources``. Nothing else - no permission grant, config
+      block or plugin - can show a file to a logged-out visitor.
+    * A files-admin sees every file.
+    * Otherwise a signed-in actor sees the files they own, the files with
+      no owner in sources they own, and the shared files in sources they
+      hold ``files-browse`` on.
+    """
+    actor_id = _actor_id(actor)
+    if actor_id is None:
+        if _public_allowed(datasette):
+            return "(f.state = 'shared' AND s.audience = 'public')", {}
+        return "0", {}
+
+    if await _is_admin(datasette, actor):
+        return "1", {}
+
+    params = {"_vis_actor": actor_id}
+    clauses = [
+        "f.owner_id = :_vis_actor",
+        "(f.owner_id IS NULL AND s.owner_id = :_vis_actor)",
+    ]
+    slugs = await _allowed_source_slugs(datasette, actor, "files-browse")
+    if slugs:
+        placeholders, slug_params = _slug_params("_vis_slug_", slugs)
+        params.update(slug_params)
+        clauses.append(f"(f.state = 'shared' AND s.slug IN ({placeholders}))")
+    return "(" + " OR ".join(clauses) + ")", params
+
+
+_FILE_ROW_COLUMNS = """
+    f.*, s.slug AS source_slug, s.audience AS source_audience,
+    s.owner_id AS source_owner_id, s.label AS source_label
+"""
+
+
+async def _get_viewable_file(datasette, actor, file_id):
+    """Return the file's row if ``actor`` may view it, else None."""
+    vis_sql, params = await _visibility(datasette, actor)
+    params = dict(params, _vis_file_id=file_id)
+    db = datasette.get_internal_database()
+    return (
+        await db.execute(
+            f"""
+            SELECT {_FILE_ROW_COLUMNS}
             FROM datasette_files f
             JOIN datasette_files_sources s ON f.source_id = s.id
-            WHERE f.uploaded_by = :dfow_actor_id
-        """,
-        params={"dfow_actor_id": actor["id"]},
+            WHERE f.id = :_vis_file_id AND {vis_sql}
+            """,
+            params,
+        )
+    ).first()
+
+
+NOT_SHARED_MESSAGE = "This file has not been shared with you"
+
+
+async def _require_viewable_file(datasette, request, file_id=None):
+    """Return the row for the file in this request, or raise.
+
+    A file that exists but that the actor may not view is Forbidden; one
+    that does not exist is NotFound. Telling those apart lets a table say
+    "not shared with you" instead of something vaguer. It reveals only
+    that an ID is in use - never the file's name, owner or contents - and
+    IDs cannot be guessed.
+    """
+    if file_id is None:
+        file_id = request.url_vars["file_id"]
+    row = await _get_viewable_file(datasette, request.actor, file_id)
+    if row is None:
+        if await _get_file_record(datasette, file_id) is None:
+            raise NotFound(f"File not found: {file_id}")
+        if _actor_id(request.actor) is None:
+            raise Forbidden("Sign in to view this file")
+        raise Forbidden(NOT_SHARED_MESSAGE)
+    return row
+
+
+async def _can_edit_file(datasette, actor, row):
+    if _actor_id(actor) is None:
+        return False
+    if await _is_admin(datasette, actor):
+        return True
+    return await datasette.allowed(
+        action="files-edit",
+        resource=FileResource(row["source_slug"], row["id"]),
+        actor=actor,
     )
+
+
+async def _can_delete_file(datasette, actor, row):
+    if _actor_id(actor) is None:
+        return False
+    if await _is_admin(datasette, actor):
+        return True
+    return await datasette.allowed(
+        action="files-delete",
+        resource=FileResource(row["source_slug"], row["id"]),
+        actor=actor,
+    )
+
+
+async def _can_transfer_file(datasette, actor, row):
+    """Only a file's owner, or a files-admin, may hand it to someone else."""
+    actor_id = _actor_id(actor)
+    if actor_id is None:
+        return False
+    if row["owner_id"] is not None and row["owner_id"] == actor_id:
+        return True
+    return await _is_admin(datasette, actor)
+
+
+async def _source_access(datasette, actor):
+    """Return ``{slug: {"browse": bool, "upload": bool, "manage": bool}}``
+    for every source a signed-in actor can do anything with."""
+    access = {}
+    if _actor_id(actor) is None:
+        return access
+    is_admin = await _is_admin(datasette, actor)
+    for key, action in (
+        ("browse", "files-browse"),
+        ("upload", "files-upload"),
+        ("manage", "files-manage"),
+    ):
+        for slug in await _allowed_source_slugs(datasette, actor, action):
+            access.setdefault(
+                slug, {"browse": False, "upload": False, "manage": False}
+            )[key] = True
+    if is_admin:
+        db = datasette.get_internal_database()
+        for row in (await db.execute("SELECT slug FROM datasette_files_sources")).rows:
+            entry = access.setdefault(
+                row["slug"], {"browse": False, "upload": False, "manage": False}
+            )
+            entry["browse"] = True
+            entry["manage"] = True
+    # Only sources that are live in this process can be used
+    return {slug: entry for slug, entry in access.items() if slug in _sources}
+
+
+def _audience_description(datasette, audience):
+    """Who a shared file reaches, in words, for a source with this audience."""
+    if audience == AUDIENCE_PUBLIC and _public_allowed(datasette):
+        return "anyone, including logged-out visitors"
+    if audience == AUDIENCE_COLLABORATORS:
+        return "this source's collaborators"
+    return "all signed-in members"
+
+
+async def _record_audit(datasette, file_id, operation, old_value, new_value, actor):
+    await datasette.get_internal_database().execute_write(
+        """
+        INSERT INTO datasette_files_audit
+            (file_id, operation, old_value, new_value, operation_by)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        [file_id, operation, old_value, new_value, _actor_id(actor)],
+    )
+
+
+async def _set_file_state(datasette, row, new_state, actor):
+    """Change a file's state, recording it. Returns True if it changed."""
+    if new_state not in FILE_STATES:
+        raise ValueError(f"state must be one of: {', '.join(FILE_STATES)}")
+    old_state = row["state"]
+    if old_state == new_state:
+        return False
+    await datasette.get_internal_database().execute_write(
+        "UPDATE datasette_files SET state = ? WHERE id = ?", [new_state, row["id"]]
+    )
+    await _record_audit(
+        datasette, row["id"], "state_changed", old_state, new_state, actor
+    )
+    await datasette.track_event(
+        FileStateChangedEvent(
+            actor=actor, file_id=row["id"], old_state=old_state, new_state=new_state
+        )
+    )
+    return True
+
+
+async def _transfer_file(datasette, row, new_owner_id, actor):
+    """Give a file to a new owner (or to nobody), recording it."""
+    old_owner_id = row["owner_id"]
+    if old_owner_id == new_owner_id:
+        return False
+    await datasette.get_internal_database().execute_write(
+        "UPDATE datasette_files SET owner_id = ? WHERE id = ?",
+        [new_owner_id, row["id"]],
+    )
+    await _record_audit(
+        datasette, row["id"], "transferred", old_owner_id, new_owner_id, actor
+    )
+    await datasette.track_event(
+        FileTransferredEvent(
+            actor=actor,
+            file_id=row["id"],
+            old_owner_id=old_owner_id,
+            new_owner_id=new_owner_id,
+        )
+    )
+    return True
+
+
+@dataclass
+class FileStateChangedEvent(Event):
+    """
+    Event name: ``files-state-changed``
+
+    A file was switched between private and shared.
+
+    :ivar file_id: The ID of the file.
+    :ivar old_state: The state it had before.
+    :ivar new_state: The state it has now.
+    """
+
+    name = "files-state-changed"
+    file_id: str
+    old_state: str
+    new_state: str
+
+
+@dataclass
+class FileTransferredEvent(Event):
+    """
+    Event name: ``files-transferred``
+
+    Ownership of a file moved from one actor to another.
+
+    :ivar file_id: The ID of the file.
+    :ivar old_owner_id: The previous owner, or None if it had no owner.
+    :ivar new_owner_id: The new owner, or None if it now has no owner.
+    """
+
+    name = "files-transferred"
+    file_id: str
+    old_owner_id: Optional[str]
+    new_owner_id: Optional[str]
+
+
+@hookimpl
+def register_events(datasette):
+    return [FileStateChangedEvent, FileTransferredEvent]
 
 
 # --- Helpers ---
@@ -684,17 +1129,6 @@ def _sanitize_filename(filename):
     return filename or "unnamed"
 
 
-async def _check_browse_permission(datasette, request, source_slug):
-    """Check files-browse permission for a source. Raises Forbidden if denied."""
-    allowed = await datasette.allowed(
-        action="files-browse",
-        resource=FileSourceResource(source_slug),
-        actor=request.actor,
-    )
-    if not allowed:
-        raise Forbidden("Permission denied: files-browse on source " + source_slug)
-
-
 # --- Startup ---
 
 
@@ -703,6 +1137,45 @@ async def _ensure_column(db, table, column, definition):
     columns = (await db.execute(f"PRAGMA table_info({table})")).rows
     if column not in {row["name"] for row in columns}:
         await db.execute_write(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        return True
+    return False
+
+
+def _source_settings_from_config(slug, source_def):
+    """Read and validate the sharing settings of a source in datasette.yaml."""
+    audience = source_def.get("audience", AUDIENCE_MEMBERS)
+    if audience not in SOURCE_AUDIENCES:
+        raise ValueError(
+            f"Unknown audience '{audience}' for source '{slug}'. "
+            f"Available: {list(SOURCE_AUDIENCES)}"
+        )
+    default_state = source_def.get("default_state", STATE_PRIVATE)
+    if default_state not in FILE_STATES:
+        raise ValueError(
+            f"Unknown default_state '{default_state}' for source '{slug}'. "
+            f"Available: {list(FILE_STATES)}"
+        )
+    return audience, default_state
+
+
+def _register_source(row, storage):
+    """Make a source usable in this process."""
+    _sources[row["slug"]] = storage
+    _source_meta[row["slug"]] = {
+        "slug": row["slug"],
+        "storage_type": row["storage_type"],
+        "source_id": row["id"],
+        "capabilities": storage.capabilities,
+        "path_prefix": row["path_prefix"] or "",
+    }
+
+
+async def _source_row(datasette, slug):
+    return (
+        await datasette.get_internal_database().execute(
+            "SELECT * FROM datasette_files_sources WHERE slug = ?", [slug]
+        )
+    ).first()
 
 
 @hookimpl
@@ -714,6 +1187,35 @@ def startup(datasette):
         # Migrate pre-existing databases
         await _ensure_column(db, "datasette_files", "search_text", "TEXT DEFAULT ''")
         await _ensure_column(db, "datasette_files_thumbnails", "cache_key", "TEXT")
+        # Ownership and sharing. Files that existed before these columns
+        # become private files owned by whoever uploaded them.
+        if await _ensure_column(db, "datasette_files", "owner_id", "TEXT"):
+            await db.execute_write("UPDATE datasette_files SET owner_id = uploaded_by")
+        await _ensure_column(
+            db, "datasette_files", "state", "TEXT NOT NULL DEFAULT 'private'"
+        )
+        await _ensure_column(db, "datasette_files_sources", "owner_id", "TEXT")
+        await _ensure_column(
+            db, "datasette_files_sources", "audience", "TEXT NOT NULL DEFAULT 'members'"
+        )
+        await _ensure_column(
+            db,
+            "datasette_files_sources",
+            "default_state",
+            "TEXT NOT NULL DEFAULT 'private'",
+        )
+        await _ensure_column(
+            db, "datasette_files_sources", "path_prefix", "TEXT NOT NULL DEFAULT ''"
+        )
+        await _ensure_column(
+            db, "datasette_files_sources", "is_runtime", "INTEGER NOT NULL DEFAULT 0"
+        )
+        await db.execute_write_script("""
+            CREATE INDEX IF NOT EXISTS datasette_files_owner
+                ON datasette_files(owner_id, state);
+            CREATE INDEX IF NOT EXISTS datasette_files_audit_file
+                ON datasette_files_audit(file_id);
+            """)
 
         # Drop and recreate FTS table + triggers to ensure schema matches
         # (safe because FTS is a secondary index rebuilt from content table)
@@ -748,6 +1250,12 @@ def startup(datasette):
         )
         sources_config = config.get("sources") or {}
 
+        # Sources belong to one Datasette instance; forget any registered by
+        # an earlier instance in this process.
+        _sources.clear()
+        _source_meta.clear()
+        _runtime_storage.clear()
+
         for slug, source_def in sources_config.items():
             storage_type_name = source_def.get("storage")
             if storage_type_name not in storage_types:
@@ -761,37 +1269,62 @@ def startup(datasette):
 
             source_config = source_def.get("config", {})
             await storage.configure(source_config, get_secret=None)
+            audience, default_state = _source_settings_from_config(slug, source_def)
 
-            # Upsert source row
+            # Upsert source row. datasette.yaml is the authority for the
+            # settings of the sources it defines, so they are reset here on
+            # every start.
             await db.execute_write(
                 """
-                INSERT INTO datasette_files_sources (slug, storage_type, config)
-                VALUES (:slug, :storage_type, :config)
+                INSERT INTO datasette_files_sources
+                    (slug, storage_type, config, label, audience, default_state,
+                     path_prefix, is_runtime)
+                VALUES
+                    (:slug, :storage_type, :config, :label, :audience,
+                     :default_state, '', 0)
                 ON CONFLICT(slug) DO UPDATE SET
                     storage_type = :storage_type,
-                    config = :config
+                    config = :config,
+                    label = :label,
+                    audience = :audience,
+                    default_state = :default_state,
+                    path_prefix = '',
+                    is_runtime = 0
                 """,
                 {
                     "slug": slug,
                     "storage_type": storage_type_name,
                     "config": json.dumps(source_config),
+                    "label": source_def.get("label"),
+                    "audience": audience,
+                    "default_state": default_state,
                 },
             )
+            _register_source(await _source_row(datasette, slug), storage)
 
-            # Get the source ID
-            row = (
-                await db.execute(
-                    "SELECT id FROM datasette_files_sources WHERE slug = ?", [slug]
+        # Sources created through the UI all live inside one storage backend
+        # that the operator configures, each under its own path prefix.
+        runtime_def = config.get("new_source_storage")
+        if runtime_def:
+            storage_type_name = runtime_def.get("storage")
+            if storage_type_name not in storage_types:
+                raise ValueError(
+                    f"Unknown storage type '{storage_type_name}' for "
+                    f"new_source_storage. Available: {list(storage_types.keys())}"
                 )
-            ).first()
-
-            _sources[slug] = storage
-            _source_meta[slug] = {
-                "slug": slug,
-                "storage_type": storage_type_name,
-                "source_id": row["id"],
-                "capabilities": storage.capabilities,
-            }
+            runtime_storage = storage_types[storage_type_name]()
+            await runtime_storage.configure(
+                runtime_def.get("config", {}), get_secret=None
+            )
+            _runtime_storage["storage"] = runtime_storage
+            _runtime_storage["storage_type"] = storage_type_name
+            for row in (
+                await db.execute(
+                    "SELECT * FROM datasette_files_sources WHERE is_runtime = 1"
+                )
+            ).rows:
+                if row["slug"] not in _sources:
+                    _register_source(row, runtime_storage)
 
         # Collect thumbnail generators
         _thumbnail_generators.clear()
@@ -824,18 +1357,20 @@ async def upload_page(request, datasette):
     if request.method != "GET":
         return Response.text("Method not allowed", status=405, headers={"Allow": "GET"})
 
-    can_upload = await datasette.allowed(
-        action="files-upload",
-        resource=FileSourceResource(source_slug),
-        actor=request.actor,
-    )
-    if not can_upload:
+    if not await _can_upload(datasette, request.actor, source_slug):
         raise Forbidden("Permission denied: files-upload on source " + source_slug)
 
+    source = await _source_row(datasette, source_slug)
     return Response.html(
         await datasette.render_template(
             "files_upload.html",
-            {"source_slug": source_slug},
+            {
+                "source_slug": source_slug,
+                "source": dict(source),
+                "audience_description": _audience_description(
+                    datasette, source["audience"]
+                ),
+            },
             request=request,
         )
     )
@@ -904,20 +1439,33 @@ def _etag_for_bytes(content: bytes) -> str:
 
 def _response_with_etag(request, body: bytes, content_type: str):
     etag = _etag_for_bytes(body)
-    headers = {"ETag": etag}
+    # A browser may keep its own copy but must check back before using it.
+    # That re-runs the access check, so a file made private stops showing
+    # at once, while an unchanged thumbnail costs only a 304.
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
     if request.headers.get("if-none-match") == etag:
         return Response(body=b"", status=304, headers=headers)
     return Response(body=body, content_type=content_type, headers=headers)
 
 
-async def _check_upload_permission_json(datasette, request, source_slug):
-    """Check files-upload permission, return error Response or None."""
-    allowed = await datasette.allowed(
+async def _can_upload(datasette, actor, source_slug):
+    """Uploading needs files-upload on the source, and a signed-in actor.
+
+    Every uploaded file has an owner, so a logged-out visitor can never
+    upload - even where files-upload has been granted to everyone.
+    """
+    if _actor_id(actor) is None:
+        return False
+    return await datasette.allowed(
         action="files-upload",
         resource=FileSourceResource(source_slug),
-        actor=request.actor,
+        actor=actor,
     )
-    if not allowed:
+
+
+async def _check_upload_permission_json(datasette, request, source_slug):
+    """Check files-upload permission, return error Response or None."""
+    if not await _can_upload(datasette, request.actor, source_slug):
         return _error("Permission denied", status=403)
     return None
 
@@ -944,12 +1492,17 @@ async def upload_prepare(request, datasette):
     content_type = body.get("content_type", "application/octet-stream")
     size = body.get("size")
 
+    # New files take the source's default state unless the uploader chooses
+    source = await _source_row(datasette, source_slug)
+    state = body.get("state") or source["default_state"]
+    if state not in FILE_STATES:
+        return _error(f"state must be one of: {', '.join(FILE_STATES)}")
+
     filename = _sanitize_filename(filename)
 
     # Generate file ID and storage path
-    file_id = "df-" + str(ULID()).lower()
-    ulid_part = file_id[3:]
-    path = f"{ulid_part}/{filename}"
+    file_id = _new_file_id()
+    path = _storage_path(source_slug, file_id, filename)
 
     # Generate upload token
     _clean_expired_tokens()
@@ -963,6 +1516,7 @@ async def upload_prepare(request, datasette):
         file_id=file_id,
         created_at=time.time(),
         actor=request.actor,
+        state=state,
     )
 
     # Build upload URL - for filesystem, it points to our upload endpoint
@@ -1092,25 +1646,19 @@ async def upload_complete(request, datasette):
     path = token_data.path
     actor = token_data.actor
 
-    # Record in internal database
-    db = datasette.get_internal_database()
-    await db.execute_write(
-        """
-        INSERT INTO datasette_files
-            (id, source_id, path, filename, content_type, content_hash, size, uploaded_by)
-        VALUES
-            (:id, :source_id, :path, :filename, :content_type, :content_hash, :size, :uploaded_by)
-        """,
-        {
-            "id": file_id,
-            "source_id": meta["source_id"],
-            "path": path,
-            "filename": filename,
-            "content_type": file_meta.content_type or content_type,
-            "content_hash": file_meta.content_hash,
-            "size": file_meta.size or token_data.actual_size,
-            "uploaded_by": (actor or {}).get("id"),
-        },
+    # Record in internal database. The uploader is the file's first owner.
+    await _insert_file_record(
+        datasette,
+        file_id=file_id,
+        source_id=meta["source_id"],
+        path=path,
+        filename=filename,
+        content_type=file_meta.content_type or content_type,
+        content_hash=file_meta.content_hash,
+        size=file_meta.size or token_data.actual_size,
+        uploaded_by=_actor_id(actor),
+        owner_id=_actor_id(actor),
+        state=token_data.state,
     )
 
     # Clean up token
@@ -1137,6 +1685,8 @@ async def upload_complete(request, datasette):
                 "height": row["height"],
                 "source_slug": row["source_slug"],
                 "uploaded_by": row["uploaded_by"],
+                "owner_id": row["owner_id"],
+                "state": row["state"],
                 "created_at": row["created_at"],
                 "url": datasette.urls.path(f"/-/files/{file_id}"),
                 "download_url": datasette.urls.path(f"/-/files/{file_id}/download"),
@@ -1149,21 +1699,12 @@ async def upload_complete(request, datasette):
 
 async def file_delete(request, datasette):
     """POST /-/files/{file_id}/-/delete - delete a file."""
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
+    row = await _require_viewable_file(datasette, request)
+    file_id = row["id"]
     source_slug = row["source_slug"]
 
-    # Check delete permission
-    allowed = await datasette.allowed(
-        action="files-delete",
-        resource=FileResource(source_slug, file_id),
-        actor=request.actor,
-    )
-    if not allowed:
-        raise Forbidden("Permission denied: files-delete on source " + source_slug)
+    if not await _can_delete_file(datasette, request.actor, row):
+        raise Forbidden("Permission denied: files-delete on " + file_id)
 
     if source_slug not in _sources:
         raise NotFound(f"Source not found: {source_slug}")
@@ -1191,21 +1732,11 @@ async def file_delete(request, datasette):
 
 async def file_update(request, datasette):
     """POST /-/files/{file_id}/-/update - update file metadata."""
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
+    row = await _require_viewable_file(datasette, request)
+    file_id = row["id"]
 
-    source_slug = row["source_slug"]
-
-    # Check edit permission
-    allowed = await datasette.allowed(
-        action="files-edit",
-        resource=FileResource(source_slug, file_id),
-        actor=request.actor,
-    )
-    if not allowed:
-        raise Forbidden("Permission denied: files-edit on source " + source_slug)
+    if not await _can_edit_file(datasette, request.actor, row):
+        raise Forbidden("Permission denied: files-edit on " + file_id)
 
     try:
         body = json.loads(await request.post_body())
@@ -1216,8 +1747,7 @@ async def file_update(request, datasette):
     if not update or not isinstance(update, dict):
         return _error("update object is required")
 
-    # Only allow editing search_text for now
-    allowed_fields = {"search_text"}
+    allowed_fields = {"search_text", "state"}
     invalid_fields = set(update.keys()) - allowed_fields
     if invalid_fields:
         return _error(f"Cannot update fields: {', '.join(sorted(invalid_fields))}")
@@ -1225,12 +1755,17 @@ async def file_update(request, datasette):
     if not update:
         return _error("No valid fields to update")
 
+    if "state" in update and update["state"] not in FILE_STATES:
+        return _error(f"state must be one of: {', '.join(FILE_STATES)}")
+
     db = datasette.get_internal_database()
     if "search_text" in update:
         await db.execute_write(
             "UPDATE datasette_files SET search_text = :search_text WHERE id = :id",
             {"search_text": update["search_text"], "id": file_id},
         )
+    if "state" in update:
+        await _set_file_state(datasette, row, update["state"], request.actor)
 
     # Re-fetch updated record
     row = await _get_file_record(datasette, file_id)
@@ -1243,13 +1778,98 @@ async def file_update(request, datasette):
     )
 
 
+async def file_transfer(request, datasette):
+    """POST /-/files/{file_id}/-/transfer - give a file to another owner."""
+    row = await _require_viewable_file(datasette, request)
+    file_id = row["id"]
+
+    if not await _can_transfer_file(datasette, request.actor, row):
+        raise Forbidden("Permission denied: only the owner can transfer " + file_id)
+
+    try:
+        body = json.loads(await request.post_body())
+    except (json.JSONDecodeError, ValueError):
+        return _error("Invalid JSON")
+    if not isinstance(body, dict) or "owner_id" not in body:
+        return _error("owner_id is required")
+
+    new_owner_id = body["owner_id"]
+    if new_owner_id is None:
+        # Leaving a file with no owner hands it to the admins
+        if not await _is_admin(datasette, request.actor):
+            return _error("Only a files admin can leave a file with no owner", 403)
+    elif not isinstance(new_owner_id, str) or not new_owner_id.strip():
+        return _error("owner_id must be an actor ID, or null")
+    else:
+        new_owner_id = new_owner_id.strip()
+
+    await _transfer_file(datasette, row, new_owner_id, request.actor)
+    return Response.json(
+        {"ok": True, "file": dict(await _get_file_record(datasette, file_id))}
+    )
+
+
+def _new_file_id():
+    return "df-" + str(ULID()).lower()
+
+
+def _storage_path(source_slug, file_id, filename):
+    """Where a new file's bytes go inside its source's storage backend."""
+    prefix = _source_meta[source_slug].get("path_prefix") or ""
+    return f"{prefix}{file_id[3:]}/{filename}"
+
+
+async def _insert_file_record(
+    datasette,
+    *,
+    file_id,
+    source_id,
+    path,
+    filename,
+    content_type,
+    content_hash,
+    size,
+    uploaded_by,
+    owner_id,
+    state,
+    search_text="",
+):
+    await datasette.get_internal_database().execute_write(
+        """
+        INSERT INTO datasette_files
+            (id, source_id, path, filename, content_type, content_hash, size,
+             uploaded_by, owner_id, state, search_text)
+        VALUES
+            (:id, :source_id, :path, :filename, :content_type, :content_hash,
+             :size, :uploaded_by, :owner_id, :state, :search_text)
+        """,
+        {
+            "id": file_id,
+            "source_id": source_id,
+            "path": path,
+            "filename": filename,
+            "content_type": content_type,
+            "content_hash": content_hash,
+            "size": size,
+            "uploaded_by": uploaded_by,
+            "owner_id": owner_id,
+            "state": state,
+            "search_text": search_text or "",
+        },
+    )
+
+
 async def _get_file_record(datasette, file_id):
-    """Look up a file record from the internal database."""
+    """Look up a file record, with no permission check.
+
+    For code that has already established access, or that is acting for
+    the plugin rather than for a visitor. Views use _require_viewable_file.
+    """
     db = datasette.get_internal_database()
     row = (
         await db.execute(
-            """
-            SELECT f.*, s.slug as source_slug
+            f"""
+            SELECT {_FILE_ROW_COLUMNS}
             FROM datasette_files f
             JOIN datasette_files_sources s ON f.source_id = s.id
             WHERE f.id = ?
@@ -1294,6 +1914,8 @@ class File:
         self.size = row["size"]
         self.source_slug = row["source_slug"]
         self.uploaded_by = row["uploaded_by"]
+        self.owner_id = row["owner_id"]
+        self.state = row["state"]
         self.created_at = _parse_created_at(row["created_at"])
         self.metadata = json.loads(row["metadata"] or "{}")
         self._storage = storage
@@ -1369,17 +1991,122 @@ async def get_file(datasette, file_id):
     return File(row, _sources[source_slug])
 
 
+async def can_view_file(datasette, actor, file_id):
+    """Whether ``actor`` may view the file with this ID.
+
+    Uses the same rule as every datasette-files endpoint. Returns False
+    for a file that does not exist.
+    """
+    return await _get_viewable_file(datasette, actor, file_id) is not None
+
+
+async def get_file_for_actor(datasette, actor, file_id):
+    """Like :func:`get_file`, but returns ``None`` unless ``actor`` may
+    view the file. Use this whenever the ID came from a visitor."""
+    row = await _get_viewable_file(datasette, actor, file_id)
+    if row is None or row["source_slug"] not in _sources:
+        return None
+    return File(row, _sources[row["source_slug"]])
+
+
+async def create_file(
+    datasette,
+    *,
+    source,
+    filename,
+    content,
+    owner_id,
+    state,
+    content_type=None,
+    search_text="",
+):
+    """Store ``content`` as a new file and return it as a :class:`File`.
+
+    ``owner_id`` and ``state`` have no defaults: code that creates a file
+    has to decide who controls it and who can see it.
+
+    Args:
+        datasette: The Datasette instance.
+        source: Slug of the source to store the file in.
+        filename: Name for the file. Path separators are removed.
+        content: The file's bytes.
+        owner_id: Actor ID of the owner, or ``None`` for a file with no
+            owner (managed by the source's owner and by files admins).
+        state: ``"private"`` (owner only) or ``"shared"`` (the source's
+            audience).
+        content_type: MIME type. Defaults to ``application/octet-stream``.
+        search_text: Optional text to index for search.
+    """
+    if state not in FILE_STATES:
+        raise ValueError(f"state must be one of: {', '.join(FILE_STATES)}")
+    if source not in _sources:
+        raise ValueError(f"Unknown source: {source}")
+    if not isinstance(content, (bytes, bytearray)):
+        raise TypeError("content must be bytes")
+    storage = _sources[source]
+    if not storage.capabilities.can_upload:
+        raise ValueError(f"Source {source} does not accept uploads")
+
+    filename = _sanitize_filename(filename)
+    content_type = content_type or "application/octet-stream"
+    file_id = _new_file_id()
+    path = _storage_path(source, file_id, filename)
+
+    async def chunks():
+        yield bytes(content)
+
+    file_meta = await storage.receive_upload(path, chunks(), content_type)
+    await _insert_file_record(
+        datasette,
+        file_id=file_id,
+        source_id=_source_meta[source]["source_id"],
+        path=path,
+        filename=filename,
+        content_type=file_meta.content_type or content_type,
+        content_hash=file_meta.content_hash,
+        size=file_meta.size if file_meta.size is not None else len(content),
+        uploaded_by=owner_id,
+        owner_id=owner_id,
+        state=state,
+        search_text=search_text,
+    )
+    row = await _get_file_record(datasette, file_id)
+    if _thumbnail_state(datasette).settings.eager:
+        _schedule_eager_thumbnail(datasette, file_id, row)
+    return File(row, storage)
+
+
+async def set_file_state(datasette, file_id, state, *, actor=None):
+    """Switch a file between ``"private"`` and ``"shared"``.
+
+    No permission check is made: ``actor`` is only recorded as who did it.
+    Returns True if the state changed.
+    """
+    row = await _get_file_record(datasette, file_id)
+    if row is None:
+        raise ValueError(f"File not found: {file_id}")
+    return await _set_file_state(datasette, row, state, actor)
+
+
+async def transfer_file(datasette, file_id, owner_id, *, actor=None):
+    """Give a file to a new owner, or to nobody if ``owner_id`` is None.
+
+    No permission check is made: ``actor`` is only recorded as who did it.
+    Returns True if the owner changed.
+    """
+    row = await _get_file_record(datasette, file_id)
+    if row is None:
+        raise ValueError(f"File not found: {file_id}")
+    return await _transfer_file(datasette, row, owner_id, actor)
+
+
 async def file_info(request, datasette):
     """GET /-/files/{file_id} - HTML info page about a file."""
     if request.method != "GET":
         return Response.text("Method not allowed", status=405, headers={"Allow": "GET"})
 
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
-    await _check_browse_permission(datasette, request, row["source_slug"])
+    row = await _require_viewable_file(datasette, request)
+    file_id = row["id"]
 
     file_dict = dict(row)
 
@@ -1405,12 +2132,36 @@ async def file_info(request, datasette):
                 links.extend(extra_links)
         return links
 
+    actor_id = _actor_id(request.actor)
+    can_edit = await _can_edit_file(datasette, request.actor, row)
+    history = []
+    if can_edit:
+        history = [
+            dict(r)
+            for r in (
+                await datasette.get_internal_database().execute(
+                    "SELECT * FROM datasette_files_audit WHERE file_id = ? "
+                    "ORDER BY id DESC LIMIT 50",
+                    [file_id],
+                )
+            ).rows
+        ]
+
     return Response.html(
         await datasette.render_template(
             "file_info.html",
             {
                 "file": file_dict,
                 "file_actions": get_file_actions,
+                "is_owner": actor_id is not None and row["owner_id"] == actor_id,
+                "can_edit": can_edit,
+                "can_delete": await _can_delete_file(datasette, request.actor, row),
+                "can_transfer": await _can_transfer_file(datasette, request.actor, row),
+                "is_admin": await _is_admin(datasette, request.actor),
+                "audience_description": _audience_description(
+                    datasette, row["source_audience"]
+                ),
+                "history": history,
             },
             request=request,
         )
@@ -1419,13 +2170,7 @@ async def file_info(request, datasette):
 
 async def file_json(request, datasette):
     """GET /-/files/{file_id}.json - file metadata as JSON."""
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
-    await _check_browse_permission(datasette, request, row["source_slug"])
-
+    row = await _require_viewable_file(datasette, request)
     return Response.json(dict(row))
 
 
@@ -1464,12 +2209,8 @@ class _StreamingFileResponse:
 
 async def file_thumbnail(request, datasette):
     """GET /-/files/{file_id}/thumbnail - return thumbnail or file-type icon."""
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
-    await _check_browse_permission(datasette, request, row["source_slug"])
+    row = await _require_viewable_file(datasette, request)
+    file_id = row["id"]
 
     content_type = row["content_type"] or ""
 
@@ -1649,12 +2390,7 @@ async def _get_or_generate_thumbnail(datasette, file_id, row):
 
 async def file_download(request, datasette):
     """GET /-/files/{file_id}/download - download the file."""
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
-    await _check_browse_permission(datasette, request, row["source_slug"])
+    row = await _require_viewable_file(datasette, request)
 
     source_slug = row["source_slug"]
     if source_slug not in _sources:
@@ -1684,35 +2420,33 @@ async def batch_json(request, datasette):
     # Filter to valid file IDs only
     ids = [i for i in ids if _FILE_ID_RE.match(i)]
     if not ids:
-        return Response.json({"files": {}})
+        return Response.json({"files": {}, "not_shared": []})
 
-    placeholders = ",".join("?" * len(ids))
+    # One query answers for every ID. Files the actor may not view are left
+    # out of "files" and listed, by ID alone, in "not_shared". An ID in
+    # neither does not exist.
+    ids = ids[:BATCH_MAX_IDS]
+    vis_sql, params = await _visibility(datasette, request.actor)
+    id_params = {f"_batch_id_{i}": file_id for i, file_id in enumerate(ids)}
+    placeholders = ", ".join(f":{key}" for key in id_params)
     db = datasette.get_internal_database()
     rows = (
         await db.execute(
             f"""
             SELECT f.id, f.filename, f.content_type, f.size, f.width, f.height,
-                   s.slug as source_slug
+                   f.state, f.owner_id, s.slug as source_slug
             FROM datasette_files f
             JOIN datasette_files_sources s ON f.source_id = s.id
-            WHERE f.id IN ({placeholders})
+            WHERE f.id IN ({placeholders}) AND {vis_sql}
             """,
-            ids,
+            dict(params, **id_params),
         )
     ).rows
 
+    actor_id = _actor_id(request.actor)
     files = {}
     for row in rows:
-        row = dict(row)
         file_id = row["id"]
-        # Check browse permission for this file's source
-        allowed = await datasette.allowed(
-            action="files-browse",
-            resource=FileSourceResource(row["source_slug"]),
-            actor=request.actor,
-        )
-        if not allowed:
-            continue
         files[file_id] = {
             "id": file_id,
             "filename": row["filename"],
@@ -1720,23 +2454,62 @@ async def batch_json(request, datasette):
             "size": row["size"],
             "width": row["width"],
             "height": row["height"],
+            "state": row["state"],
+            "is_owner": actor_id is not None and row["owner_id"] == actor_id,
             "download_url": datasette.urls.path(f"/-/files/{file_id}/download"),
             "thumbnail_url": datasette.urls.path(f"/-/files/{file_id}/thumbnail"),
             "info_url": datasette.urls.path(f"/-/files/{file_id}"),
         }
 
-    return Response.json({"files": files})
+    not_shared = []
+    hidden_ids = [file_id for file_id in ids if file_id not in files]
+    if hidden_ids:
+        hidden_params = {f"_hid_{i}": file_id for i, file_id in enumerate(hidden_ids)}
+        existing = {
+            row["id"]
+            for row in (
+                await db.execute(
+                    "SELECT id FROM datasette_files WHERE id IN ({})".format(
+                        ", ".join(f":{key}" for key in hidden_params)
+                    ),
+                    hidden_params,
+                )
+            ).rows
+        }
+        not_shared = [file_id for file_id in hidden_ids if file_id in existing]
+
+    return Response.json(
+        {"files": files, "not_shared": not_shared},
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 async def sources_json(request, datasette):
     """GET /-/files/sources.json - list all configured sources."""
+    access = await _source_access(datasette, request.actor)
+    db = datasette.get_internal_database()
+    settings = {
+        row["slug"]: row
+        for row in (await db.execute("SELECT * FROM datasette_files_sources")).rows
+    }
     sources = []
-    for slug, meta in _source_meta.items():
+    for slug, entry in sorted(access.items()):
+        meta = _source_meta[slug]
         caps = meta["capabilities"]
+        row = settings[slug]
         sources.append(
             {
                 "slug": slug,
+                "label": row["label"],
                 "storage_type": meta["storage_type"],
+                "audience": row["audience"],
+                "audience_description": _audience_description(
+                    datasette, row["audience"]
+                ),
+                "default_state": row["default_state"],
+                "can_browse": entry["browse"],
+                "can_upload": entry["upload"] and caps.can_upload,
+                "can_manage": entry["manage"],
                 "capabilities": {
                     "can_upload": caps.can_upload,
                     "can_delete": caps.can_delete,
@@ -1750,39 +2523,48 @@ async def sources_json(request, datasette):
 
 
 PAGE_SIZE = 20
+BATCH_MAX_IDS = 100
 
 
-async def _list_files(db, allowed_slugs, source_filter=None, offset=0, limit=PAGE_SIZE):
-    """List recent files filtered to allowed sources, with pagination."""
-    if not allowed_slugs:
-        return [], 0
-    placeholders = ",".join(f":_slug_{i}" for i in range(len(allowed_slugs)))
+def _require_signed_in(request):
+    """Listing and searching files is never open to logged-out visitors."""
+    if _actor_id(request.actor) is None:
+        raise Forbidden("Sign in to browse files")
+
+
+_LIST_COLUMNS = """
+    f.id, f.filename, f.content_type, f.size, f.width, f.height,
+    f.created_at, f.uploaded_by, f.owner_id, f.state, s.slug as source_slug
+"""
+
+
+async def _list_files(
+    db, vis_sql, vis_params, source_filter=None, offset=0, limit=PAGE_SIZE
+):
+    """List recent files the actor may view, with pagination."""
     where_source = "AND s.slug = :source_filter" if source_filter else ""
-    params = {}
-    for i, slug in enumerate(allowed_slugs):
-        params[f"_slug_{i}"] = slug
+    params = dict(vis_params)
     if source_filter:
         params["source_filter"] = source_filter
 
-    count_sql = """
+    count_sql = f"""
         SELECT COUNT(*) as count
         FROM datasette_files f
         JOIN datasette_files_sources s ON f.source_id = s.id
-        WHERE s.slug IN ({placeholders})
+        WHERE {vis_sql}
         {where_source}
-    """.format(placeholders=placeholders, where_source=where_source)
+    """
     total = (await db.execute(count_sql, params)).first()["count"]
 
-    list_sql = """
-        SELECT f.id, f.filename, f.content_type, f.size, f.width, f.height,
-               f.created_at, f.uploaded_by, s.slug as source_slug
+    list_sql = f"""
+        SELECT {_LIST_COLUMNS}
         FROM datasette_files f
         JOIN datasette_files_sources s ON f.source_id = s.id
-        WHERE s.slug IN ({placeholders})
+        WHERE {vis_sql}
         {where_source}
         ORDER BY f.created_at DESC, f.id DESC
         LIMIT :_limit OFFSET :_offset
-    """.format(placeholders=placeholders, where_source=where_source)
+    """
     params["_limit"] = limit
     params["_offset"] = offset
     files = [dict(row) for row in (await db.execute(list_sql, params)).rows]
@@ -1790,7 +2572,8 @@ async def _list_files(db, allowed_slugs, source_filter=None, offset=0, limit=PAG
 
 
 async def search_files(request, datasette):
-    """GET /-/files/search - search files across sources the actor can browse."""
+    """GET /-/files/search - search the files the actor may view."""
+    _require_signed_in(request)
     q = request.args.get("q", "").strip()
     source_filter = request.args.get("source", "").strip()
 
@@ -1798,38 +2581,23 @@ async def search_files(request, datasette):
 
     next_arg = request.args.get("_next")
 
-    # Get allowed source slugs via the permissions SQL CTE.
-    # We execute this as a separate query because the CTE uses WITH clauses
-    # that cannot be nested inside another query alongside FTS MATCH.
-    resources_sql = await datasette.allowed_resources_sql(
-        action="files-browse",
-        actor=request.actor,
-    )
-    allowed_rows = (await db.execute(resources_sql.sql, resources_sql.params)).rows
-    allowed_slugs = [row["parent"] for row in allowed_rows]
+    # The same rule that guards a single file decides what is listed here
+    vis_sql, vis_params = await _visibility(datasette, request.actor)
+    source_where = "AND s.slug = :source_filter" if source_filter else ""
 
     total = 0
     next_value = None
-    if not allowed_slugs:
-        files = []
-    elif q and _FILE_ID_RE.match(q):
-        placeholders = ",".join(f":_slug_{i}" for i in range(len(allowed_slugs)))
-        search_sql = """
-            SELECT f.id, f.filename, f.content_type, f.size, f.width, f.height,
-                   f.created_at, f.uploaded_by, s.slug as source_slug
+    if q and _FILE_ID_RE.match(q):
+        search_sql = f"""
+            SELECT {_LIST_COLUMNS}
             FROM datasette_files f
             JOIN datasette_files_sources s ON f.source_id = s.id
             WHERE f.id = :file_id
-            AND s.slug IN ({placeholders})
+            AND {vis_sql}
             {source_where}
             LIMIT 1
-        """.format(
-            placeholders=placeholders,
-            source_where="AND s.slug = :source_filter" if source_filter else "",
-        )
-        params = {"file_id": q}
-        for i, slug in enumerate(allowed_slugs):
-            params[f"_slug_{i}"] = slug
+        """
+        params = dict(vis_params, file_id=q)
         if source_filter:
             params["source_filter"] = source_filter
         files = [dict(row) for row in (await db.execute(search_sql, params)).rows]
@@ -1838,21 +2606,15 @@ async def search_files(request, datasette):
         # Build prefix query: append * to each term for prefix matching, OR between terms
         terms = ['"{}"*'.format(term.replace('"', '""')) for term in q.split() if term]
         fts_q = " OR ".join(terms) if len(terms) > 1 else terms[0] if terms else q
-        # FTS search filtered to allowed sources
-        placeholders = ",".join(f":_slug_{i}" for i in range(len(allowed_slugs)))
-        source_where = "AND s.slug = :source_filter" if source_filter else ""
-        count_sql = """
+        count_sql = f"""
             SELECT COUNT(*) as count
             FROM datasette_files_fts fts
             JOIN datasette_files f ON fts.id = f.id
             JOIN datasette_files_sources s ON f.source_id = s.id
             WHERE datasette_files_fts MATCH :q
-            AND s.slug IN ({placeholders})
+            AND {vis_sql}
             {source_where}
-        """.format(
-            placeholders=placeholders,
-            source_where=source_where,
-        )
+        """
         next_where = ""
         if next_arg:
             try:
@@ -1868,33 +2630,26 @@ async def search_files(request, datasette):
             except (TypeError, ValueError):
                 pass
 
-        search_sql = """
-            SELECT f.id, f.filename, f.content_type, f.size, f.width, f.height,
-                   f.created_at, f.uploaded_by, s.slug as source_slug,
+        search_sql = f"""
+            SELECT {_LIST_COLUMNS},
                    fts.rank AS _rank
             FROM datasette_files_fts fts
             JOIN datasette_files f ON fts.id = f.id
             JOIN datasette_files_sources s ON f.source_id = s.id
             WHERE datasette_files_fts MATCH :q
-            AND s.slug IN ({placeholders})
+            AND {vis_sql}
             {source_where}
             {next_where}
             ORDER BY fts.rank, f.id
             LIMIT :_limit
-        """.format(
-            placeholders=placeholders,
-            source_where=source_where,
-            next_where=next_where,
-        )
-        params = {"q": fts_q}
-        for i, slug in enumerate(allowed_slugs):
-            params[f"_slug_{i}"] = slug
+        """
+        params = dict(vis_params, q=fts_q)
         if source_filter:
             params["source_filter"] = source_filter
+        total = (await db.execute(count_sql, params)).first()["count"]
         if next_where:
             params["_next_rank"] = params_rank
             params["_next_id"] = components[1]
-        total = (await db.execute(count_sql, params)).first()["count"]
         params["_limit"] = PAGE_SIZE + 1
         files = [dict(row) for row in (await db.execute(search_sql, params)).rows]
         if len(files) > PAGE_SIZE:
@@ -1906,12 +2661,18 @@ async def search_files(request, datasette):
         for file in files:
             file.pop("_rank")
     else:
-        placeholders = ",".join(f":_slug_{i}" for i in range(len(allowed_slugs)))
-        source_where = "AND s.slug = :source_filter" if source_filter else ""
         next_where = ""
-        params = {f"_slug_{i}": slug for i, slug in enumerate(allowed_slugs)}
+        params = dict(vis_params)
         if source_filter:
             params["source_filter"] = source_filter
+        count_sql = f"""
+            SELECT COUNT(*) as count
+            FROM datasette_files f
+            JOIN datasette_files_sources s ON f.source_id = s.id
+            WHERE {vis_sql}
+            {source_where}
+        """
+        total = (await db.execute(count_sql, params)).first()["count"]
         if next_arg:
             try:
                 components = urlsafe_components(next_arg)
@@ -1927,29 +2688,16 @@ async def search_files(request, datasette):
             except ValueError:
                 pass
 
-        count_sql = """
-            SELECT COUNT(*) as count
+        search_sql = f"""
+            SELECT {_LIST_COLUMNS}
             FROM datasette_files f
             JOIN datasette_files_sources s ON f.source_id = s.id
-            WHERE s.slug IN ({placeholders})
-            {source_where}
-        """.format(placeholders=placeholders, source_where=source_where)
-        search_sql = """
-            SELECT f.id, f.filename, f.content_type, f.size, f.width, f.height,
-                   f.created_at, f.uploaded_by, s.slug as source_slug
-            FROM datasette_files f
-            JOIN datasette_files_sources s ON f.source_id = s.id
-            WHERE s.slug IN ({placeholders})
+            WHERE {vis_sql}
             {source_where}
             {next_where}
             ORDER BY f.created_at DESC, f.id DESC
             LIMIT :_limit
-        """.format(
-            placeholders=placeholders,
-            source_where=source_where,
-            next_where=next_where,
-        )
-        total = (await db.execute(count_sql, params)).first()["count"]
+        """
         params["_limit"] = PAGE_SIZE + 1
         files = [dict(row) for row in (await db.execute(search_sql, params)).rows]
         if len(files) > PAGE_SIZE:
@@ -1959,8 +2707,8 @@ async def search_files(request, datasette):
                 tilde_encode(files[-1]["id"]),
             )
 
-    # The allowed_slugs already represent the browsable sources
-    browsable_sources = allowed_slugs
+    # Sources the actor can do anything with, for the source filter
+    browsable_sources = sorted(await _source_access(datasette, request.actor))
 
     is_json = request.path.endswith(".json")
     if is_json:
@@ -1972,7 +2720,8 @@ async def search_files(request, datasette):
                 "sources": browsable_sources,
                 "total": total,
                 "next": next_value,
-            }
+            },
+            headers={"Cache-Control": "private, no-store"},
         )
 
     return Response.html(
@@ -1986,6 +2735,7 @@ async def search_files(request, datasette):
                 "show_source": True,
                 "total": total,
                 "next": next_value,
+                "actor_id": _actor_id(request.actor),
             },
             request=request,
         )
@@ -1993,25 +2743,15 @@ async def search_files(request, datasette):
 
 
 async def source_files(request, datasette):
-    """GET /-/files/source/{source_slug} - list files in a source with pagination."""
+    """GET /-/files/source/{source_slug} - the files in a source the actor may view."""
+    _require_signed_in(request)
     source_slug = request.url_vars["source_slug"]
-    if source_slug not in _sources:
+    access = (await _source_access(datasette, request.actor)).get(source_slug)
+    if access is None:
+        # Unknown, or nothing this actor can do with it: indistinguishable
         raise NotFound(f"Source not found: {source_slug}")
 
-    can_browse = await datasette.allowed(
-        action="files-browse",
-        resource=FileSourceResource(source_slug),
-        actor=request.actor,
-    )
-    if not can_browse:
-        raise Forbidden("Permission denied: files-browse on source " + source_slug)
-
-    can_upload = await datasette.allowed(
-        action="files-upload",
-        resource=FileSourceResource(source_slug),
-        actor=request.actor,
-    )
-
+    source = await _source_row(datasette, source_slug)
     db = datasette.get_internal_database()
     try:
         page = int(request.args.get("page", "1"))
@@ -2021,7 +2761,15 @@ async def source_files(request, datasette):
         page = 1
     offset = (page - 1) * PAGE_SIZE
 
-    files, total = await _list_files(db, [source_slug], offset=offset, limit=PAGE_SIZE)
+    vis_sql, vis_params = await _visibility(datasette, request.actor)
+    files, total = await _list_files(
+        db,
+        vis_sql,
+        vis_params,
+        source_filter=source_slug,
+        offset=offset,
+        limit=PAGE_SIZE,
+    )
     total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
 
     return Response.html(
@@ -2029,52 +2777,463 @@ async def source_files(request, datasette):
             "files_source.html",
             {
                 "source_slug": source_slug,
+                "source": dict(source),
+                "audience_description": _audience_description(
+                    datasette, source["audience"]
+                ),
                 "files": files,
-                "can_upload": can_upload,
+                "can_upload": access["upload"]
+                and _sources[source_slug].capabilities.can_upload,
+                "can_manage": access["manage"],
                 "page": page,
                 "total_pages": total_pages,
                 "total": total,
+                "actor_id": _actor_id(request.actor),
             },
             request=request,
         )
     )
 
 
+async def _can_create_source(datasette, actor):
+    """Creating a source needs files-create-source, and somewhere to put it."""
+    if _actor_id(actor) is None or "storage" not in _runtime_storage:
+        return False
+    return await datasette.allowed(action="files-create-source", actor=actor)
+
+
 async def files_index(request, datasette):
-    """GET /-/files - index page listing sources with file counts."""
+    """GET /-/files - the sources this actor can use, with file counts."""
+    _require_signed_in(request)
     db = datasette.get_internal_database()
 
-    resources_sql = await datasette.allowed_resources_sql(
-        action="files-browse",
-        actor=request.actor,
-    )
-    allowed_rows = (await db.execute(resources_sql.sql, resources_sql.params)).rows
-    allowed_slugs = [row["parent"] for row in allowed_rows]
+    access = await _source_access(datasette, request.actor)
+    vis_sql, vis_params = await _visibility(datasette, request.actor)
 
-    if not allowed_slugs:
-        raise Forbidden("files-browse")
-
-    placeholders = ",".join(f":_slug_{i}" for i in range(len(allowed_slugs)))
-    sql = """
-        SELECT s.slug, COUNT(f.id) as file_count
-        FROM datasette_files_sources s
-        LEFT JOIN datasette_files f ON f.source_id = s.id
-        WHERE s.slug IN ({placeholders})
-        GROUP BY s.slug
-        ORDER BY s.slug
-    """.format(placeholders=placeholders)
-    params = {}
-    for i, slug in enumerate(allowed_slugs):
-        params[f"_slug_{i}"] = slug
-    sources = [dict(row) for row in (await db.execute(sql, params)).rows]
+    # Counts are of the files this actor can see, not of everything stored
+    counts = {
+        row["slug"]: row["file_count"]
+        for row in (
+            await db.execute(
+                f"""
+                SELECT s.slug, COUNT(f.id) as file_count
+                FROM datasette_files f
+                JOIN datasette_files_sources s ON f.source_id = s.id
+                WHERE {vis_sql}
+                GROUP BY s.slug
+                """,
+                vis_params,
+            )
+        ).rows
+    }
+    settings = {
+        row["slug"]: row
+        for row in (await db.execute("SELECT * FROM datasette_files_sources")).rows
+    }
+    sources = [
+        {
+            "slug": slug,
+            "label": settings[slug]["label"],
+            "owner_id": settings[slug]["owner_id"],
+            "audience": settings[slug]["audience"],
+            "audience_description": _audience_description(
+                datasette, settings[slug]["audience"]
+            ),
+            "file_count": counts.get(slug, 0),
+            "can_manage": entry["manage"],
+        }
+        for slug, entry in sorted(access.items())
+    ]
 
     return Response.html(
         await datasette.render_template(
             "files_index.html",
-            {"sources": sources},
+            {
+                "sources": sources,
+                "can_create_source": await _can_create_source(datasette, request.actor),
+                "is_admin": await _is_admin(datasette, request.actor),
+            },
             request=request,
         )
     )
+
+
+# --- Sources created at runtime ---
+
+
+def _validate_source_settings(datasette, audience, default_state):
+    """Return an error message for bad source settings, or None."""
+    if audience not in SOURCE_AUDIENCES:
+        return f"audience must be one of: {', '.join(SOURCE_AUDIENCES)}"
+    if audience == AUDIENCE_PUBLIC and not _public_allowed(datasette):
+        return "This Datasette does not allow sources to be public"
+    if default_state not in FILE_STATES:
+        return f"default_state must be one of: {', '.join(FILE_STATES)}"
+    return None
+
+
+async def create_source(
+    datasette,
+    *,
+    slug,
+    owner_id,
+    label=None,
+    audience=AUDIENCE_COLLABORATORS,
+    default_state=STATE_PRIVATE,
+):
+    """Create a source inside the operator's ``new_source_storage``.
+
+    The source's files are kept under their own path prefix in that
+    storage backend. Raises ValueError if the settings are invalid, the
+    slug is taken, or no ``new_source_storage`` is configured.
+    """
+    if "storage" not in _runtime_storage:
+        raise ValueError("Creating sources is not enabled: no new_source_storage")
+    if not isinstance(slug, str) or not _SOURCE_SLUG_RE.match(slug):
+        raise ValueError(
+            "slug must be lowercase letters, numbers and hyphens, "
+            "starting with a letter or number"
+        )
+    error = _validate_source_settings(datasette, audience, default_state)
+    if error:
+        raise ValueError(error)
+    if await _source_row(datasette, slug) is not None:
+        # Slugs are never reused: permissions are keyed by slug, so a new
+        # source must not inherit what an old one was granted.
+        raise ValueError(f"A source called {slug} already exists")
+
+    await datasette.get_internal_database().execute_write(
+        """
+        INSERT INTO datasette_files_sources
+            (slug, storage_type, config, label, owner_id, audience,
+             default_state, path_prefix, is_runtime)
+        VALUES
+            (:slug, :storage_type, '{}', :label, :owner_id, :audience,
+             :default_state, :path_prefix, 1)
+        """,
+        {
+            "slug": slug,
+            "storage_type": _runtime_storage["storage_type"],
+            "label": label or None,
+            "owner_id": owner_id,
+            "audience": audience,
+            "default_state": default_state,
+            "path_prefix": f"{slug}/",
+        },
+    )
+    row = await _source_row(datasette, slug)
+    _register_source(row, _runtime_storage["storage"])
+    return dict(row)
+
+
+async def _request_fields(request):
+    """Read a POST body as JSON or as a form, returning (dict, is_json)."""
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            body = json.loads(await request.post_body())
+        except (json.JSONDecodeError, ValueError):
+            return None, True
+        return (body if isinstance(body, dict) else None), True
+    return dict(await request.post_vars()), False
+
+
+async def create_source_view(request, datasette):
+    """GET/POST /-/files/-/create-source - make a new source."""
+    if not await _can_create_source(datasette, request.actor):
+        raise Forbidden("Permission denied: files-create-source")
+
+    context = {
+        "audiences": _audience_choices(datasette),
+        "states": FILE_STATES,
+        "values": {
+            "slug": "",
+            "label": "",
+            "audience": AUDIENCE_COLLABORATORS,
+            "default_state": STATE_SHARED,
+        },
+        "error": None,
+    }
+    if request.method == "POST":
+        fields, is_json = await _request_fields(request)
+        if fields is None:
+            return _error("Invalid JSON")
+        values = {
+            "slug": str(fields.get("slug") or "").strip(),
+            "label": str(fields.get("label") or "").strip(),
+            "audience": fields.get("audience") or AUDIENCE_COLLABORATORS,
+            "default_state": fields.get("default_state") or STATE_PRIVATE,
+        }
+        try:
+            source = await create_source(
+                datasette, owner_id=_actor_id(request.actor), **values
+            )
+        except ValueError as ex:
+            if is_json:
+                return _error(str(ex))
+            context["values"] = values
+            context["error"] = str(ex)
+        else:
+            if is_json:
+                return Response.json({"ok": True, "source": source}, status=201)
+            return Response.redirect(
+                datasette.urls.path(f"/-/files/source/{source['slug']}")
+            )
+    elif request.method != "GET":
+        return Response.text(
+            "Method not allowed", status=405, headers={"Allow": "GET, POST"}
+        )
+
+    return Response.html(
+        await datasette.render_template(
+            "files_create_source.html", context, request=request
+        )
+    )
+
+
+def _audience_choices(datasette):
+    choices = [
+        (AUDIENCE_COLLABORATORS, "Collaborators - only people added to this source"),
+        (AUDIENCE_MEMBERS, "Members - every signed-in user"),
+    ]
+    if _public_allowed(datasette):
+        choices.append(
+            (AUDIENCE_PUBLIC, "Public - anyone, including logged-out visitors")
+        )
+    return choices
+
+
+async def source_settings_view(request, datasette):
+    """GET/POST /-/files/source/{source_slug}/-/settings - manage a source."""
+    _require_signed_in(request)
+    source_slug = request.url_vars["source_slug"]
+    access = (await _source_access(datasette, request.actor)).get(source_slug)
+    if access is None:
+        raise NotFound(f"Source not found: {source_slug}")
+    if not access["manage"]:
+        raise Forbidden("Permission denied: files-manage on source " + source_slug)
+
+    source = await _source_row(datasette, source_slug)
+    is_admin = await _is_admin(datasette, request.actor)
+    # datasette.yaml is the authority for sources it defines
+    editable = bool(source["is_runtime"])
+    error = None
+
+    if request.method == "POST":
+        fields, is_json = await _request_fields(request)
+        if fields is None:
+            return _error("Invalid JSON")
+        if not editable:
+            error = "This source is defined in datasette.yaml and is changed there"
+        else:
+            audience = fields.get("audience") or source["audience"]
+            default_state = fields.get("default_state") or source["default_state"]
+            label = str(fields.get("label") or "").strip() or None
+            owner_id = source["owner_id"]
+            if "owner_id" in fields:
+                new_owner = str(fields.get("owner_id") or "").strip() or None
+                if new_owner != owner_id:
+                    # Only the source's owner or an admin hands it on
+                    if owner_id != _actor_id(request.actor) and not is_admin:
+                        error = "Only the source's owner can transfer it"
+                    elif new_owner is None and not is_admin:
+                        error = "Only a files admin can leave a source with no owner"
+                    else:
+                        owner_id = new_owner
+            error = error or _validate_source_settings(
+                datasette, audience, default_state
+            )
+            if not error:
+                await datasette.get_internal_database().execute_write(
+                    """
+                    UPDATE datasette_files_sources
+                    SET label = ?, audience = ?, default_state = ?, owner_id = ?
+                    WHERE slug = ?
+                    """,
+                    [label, audience, default_state, owner_id, source_slug],
+                )
+        if is_json:
+            if error:
+                return _error(error)
+            return Response.json(
+                {"ok": True, "source": dict(await _source_row(datasette, source_slug))}
+            )
+        if not error:
+            datasette.add_message(request, "Source settings saved")
+            return Response.redirect(
+                datasette.urls.path(f"/-/files/source/{source_slug}/-/settings")
+            )
+    elif request.method != "GET":
+        return Response.text(
+            "Method not allowed", status=405, headers={"Allow": "GET, POST"}
+        )
+
+    db = datasette.get_internal_database()
+    shared_count = (
+        await db.execute(
+            "SELECT COUNT(*) AS c FROM datasette_files WHERE source_id = ? "
+            "AND state = 'shared'",
+            [source["id"]],
+        )
+    ).first()["c"]
+
+    acl_url = None
+    if _acl_installed():
+        acl_url = datasette.urls.path(
+            f"/-/acl/resource/{FileSourceResource.name}/{tilde_encode(source_slug)}"
+        )
+
+    return Response.html(
+        await datasette.render_template(
+            "files_source_settings.html",
+            {
+                "source": dict(source),
+                "source_slug": source_slug,
+                "editable": editable,
+                "audiences": _audience_choices(datasette),
+                "states": FILE_STATES,
+                "audience_description": _audience_description(
+                    datasette, source["audience"]
+                ),
+                "shared_count": shared_count,
+                "acl_url": acl_url,
+                "can_transfer": is_admin
+                or source["owner_id"] == _actor_id(request.actor),
+                "error": error,
+            },
+            request=request,
+        )
+    )
+
+
+def _acl_installed():
+    try:
+        import datasette_acl  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+# --- Files admin: who owns what ---
+
+
+async def _owner_counts(datasette):
+    rows = (await datasette.get_internal_database().execute("""
+            SELECT owner_id,
+                   COUNT(*) AS total,
+                   SUM(state = 'private') AS private,
+                   SUM(state = 'shared') AS shared,
+                   COALESCE(SUM(size), 0) AS total_size,
+                   MAX(created_at) AS latest
+            FROM datasette_files
+            GROUP BY owner_id
+            ORDER BY owner_id IS NULL, owner_id
+            """)).rows
+    return [dict(row) for row in rows]
+
+
+async def owners_view(request, datasette):
+    """GET /-/files/owners[.json] - file counts per owner, for files admins."""
+    if not await _is_admin(datasette, request.actor):
+        raise Forbidden("Permission denied: files-admin")
+    if request.method != "GET":
+        return Response.text("Method not allowed", status=405, headers={"Allow": "GET"})
+
+    owners = await _owner_counts(datasette)
+    if request.path.endswith(".json"):
+        return Response.json({"owners": owners})
+
+    actor_ids = [o["owner_id"] for o in owners if o["owner_id"] is not None]
+    actors = await datasette.actors_from_ids(actor_ids) if actor_ids else {}
+    for owner in owners:
+        actor = actors.get(owner["owner_id"]) or {}
+        owner["name"] = actor.get("name") or actor.get("username")
+
+    recent = [dict(row) for row in (await datasette.get_internal_database().execute("""
+                SELECT a.*, f.filename
+                FROM datasette_files_audit a
+                LEFT JOIN datasette_files f ON f.id = a.file_id
+                ORDER BY a.id DESC LIMIT 30
+                """)).rows]
+    return Response.html(
+        await datasette.render_template(
+            "files_owners.html",
+            {"owners": owners, "recent": recent},
+            request=request,
+        )
+    )
+
+
+async def reassign_files(datasette, *, from_owner_id, to_owner_id, actor=None):
+    """Move every file owned by one actor to another (None means no owner).
+
+    Each move is recorded. Returns the number of files reassigned.
+    """
+    if from_owner_id == to_owner_id:
+        return 0
+    db = datasette.get_internal_database()
+    rows = (
+        await db.execute(
+            f"""
+            SELECT {_FILE_ROW_COLUMNS}
+            FROM datasette_files f
+            JOIN datasette_files_sources s ON f.source_id = s.id
+            WHERE f.owner_id IS :from_owner_id
+            """,
+            {"from_owner_id": from_owner_id},
+        )
+    ).rows
+    for row in rows:
+        await _transfer_file(datasette, row, to_owner_id, actor)
+    return len(rows)
+
+
+async def owners_reassign_view(request, datasette):
+    """POST /-/files/owners/-/reassign - bulk transfer of one owner's files."""
+    if not await _is_admin(datasette, request.actor):
+        raise Forbidden("Permission denied: files-admin")
+    if request.method != "POST":
+        return Response.text(
+            "Method not allowed", status=405, headers={"Allow": "POST"}
+        )
+
+    fields, is_json = await _request_fields(request)
+    if fields is None:
+        return _error("Invalid JSON")
+
+    def owner_value(key):
+        value = fields.get(key)
+        if value is None:
+            return None
+        return str(value).strip() or None
+
+    from_owner_id = owner_value("from_owner_id")
+    to_owner_id = owner_value("to_owner_id")
+    if from_owner_id == to_owner_id:
+        message = "Choose two different owners"
+        if is_json:
+            return _error(message)
+        datasette.add_message(request, message, datasette.ERROR)
+        return Response.redirect(datasette.urls.path("/-/files/owners"))
+
+    moved = await reassign_files(
+        datasette,
+        from_owner_id=from_owner_id,
+        to_owner_id=to_owner_id,
+        actor=request.actor,
+    )
+    if is_json:
+        return Response.json({"ok": True, "reassigned": moved})
+    datasette.add_message(
+        request,
+        "Reassigned {} file{} from {} to {}".format(
+            moved,
+            "" if moved == 1 else "s",
+            from_owner_id or "no owner",
+            to_owner_id or "no owner",
+        ),
+    )
+    return Response.redirect(datasette.urls.path("/-/files/owners"))
 
 
 @hookimpl
@@ -2084,6 +3243,10 @@ def register_routes():
         (r"^/-/files/search$", search_files),
         (r"^/-/files/batch\.json$", batch_json),
         (r"^/-/files/sources\.json$", sources_json),
+        (r"^/-/files/owners/-/reassign$", owners_reassign_view),
+        (r"^/-/files/owners\.json$", owners_view),
+        (r"^/-/files/owners$", owners_view),
+        (r"^/-/files/-/create-source$", create_source_view),
         # New unified upload API (prepare/upload/complete)
         (r"^/-/files/upload/(?P<source_slug>[^/]+)/-/prepare$", upload_prepare),
         (r"^/-/files/upload/(?P<source_slug>[^/]+)/-/upload$", upload_content),
@@ -2101,10 +3264,15 @@ def register_routes():
         # File operations (delete, update)
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/-/delete$", file_delete),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/-/update$", file_update),
+        (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/-/transfer$", file_transfer),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)\.json$", file_json),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/thumbnail$", file_thumbnail),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/download$", file_download),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)$", file_info),
+        (
+            r"^/-/files/source/(?P<source_slug>[^/]+)/-/settings$",
+            source_settings_view,
+        ),
         (r"^/-/files/source/(?P<source_slug>[^/]+)$", source_files),
         (r"^/-/files$", files_index),
     ]
@@ -2292,12 +3460,8 @@ async def _run_csv_import(
 
 async def import_file_view(request, datasette):
     """GET/POST /-/files/import/{file_id} - import a file as a database table."""
-    file_id = request.url_vars["file_id"]
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
-    await _check_browse_permission(datasette, request, row["source_slug"])
+    row = await _require_viewable_file(datasette, request)
+    file_id = row["id"]
 
     source_slug = row["source_slug"]
     if source_slug not in _sources:
@@ -2430,11 +3594,7 @@ async def import_progress_view(request, datasette):
     file_id = request.url_vars["file_id"]
     import_id = request.url_vars["import_id"]
 
-    row = await _get_file_record(datasette, file_id)
-    if row is None:
-        raise NotFound(f"File not found: {file_id}")
-
-    await _check_browse_permission(datasette, request, row["source_slug"])
+    row = await _require_viewable_file(datasette, request)
 
     internal_db = datasette.get_internal_database()
     job_row = (
@@ -2502,13 +3662,8 @@ def file_actions(datasette, actor, file, preview_bytes):
 
 @hookimpl
 async def homepage_actions(datasette, actor, request):
-    resources_sql = await datasette.allowed_resources_sql(
-        action="files-browse",
-        actor=actor,
-    )
-    db = datasette.get_internal_database()
-    allowed_rows = (await db.execute(resources_sql.sql, resources_sql.params)).rows
-    if allowed_rows:
+    # Any signed-in user may have files of their own, or shared with them
+    if _actor_id(actor) is not None and _sources:
         return [
             {
                 "href": datasette.urls.path("/-/files"),

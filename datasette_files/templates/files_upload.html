@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Upload to {{ source_slug }}{% endblock %}
+{% block title %}Upload to {{ source.label or source_slug }}{% endblock %}
 
 {% block content %}
-<h1>Upload to {{ source_slug }}</h1>
+<h1>Upload to {{ source.label or source_slug }}</h1>
 
-<datasette-file-upload source="{{ source_slug }}"></datasette-file-upload>
+<datasette-file-upload source="{{ source_slug }}" default-state="{{ source.default_state }}" audience="{{ audience_description }}"></datasette-file-upload>
 
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'datasette-file-upload.js') }}"></script>
 {% endblock %}

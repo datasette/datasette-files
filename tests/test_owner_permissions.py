@@ -1,8 +1,8 @@
-"""Tests for owner-based edit/delete permissions.
+"""Tests for what a file's owner, and everyone else, may do to it.
 
-When `owners_can_edit` or `owners_can_delete` is configured in datasette-files
-plugin settings, the user who uploaded a file gains edit/delete permission on
-that specific file — even without a blanket files-edit/files-delete grant.
+The owner of a file can always edit and delete it. Seeing a shared file
+gives nobody else those rights; an operator can still grant files-edit or
+files-delete on a source in datasette.yaml.
 """
 
 from collections import namedtuple
@@ -11,80 +11,27 @@ from datasette.app import Datasette
 import json
 import pytest
 
-from conftest import _upload_file
+from conftest import ANONYMOUS, _upload_file, actor_cookies
 
 
-def _make_owner_datasette(upload_dir, owners_can_edit=False, owners_can_delete=False):
-    """Create a Datasette with browse+upload for everyone, and owner permissions configured."""
-    sources = {
-        "test-uploads": {
-            "storage": "filesystem",
-            "config": {"root": upload_dir},
-        }
-    }
-    plugin_config = {"sources": sources}
-    if owners_can_edit:
-        plugin_config["owners_can_edit"] = True
-    if owners_can_delete:
-        plugin_config["owners_can_delete"] = True
-
+def _make_owner_datasette(upload_dir):
+    """A Datasette where every signed-in member can upload."""
     return Datasette(
         memory=True,
         config={
-            "plugins": {"datasette-files": plugin_config},
-            "permissions": {
-                "files-browse": True,
-                "files-upload": True,
+            "plugins": {
+                "datasette-files": {
+                    "sources": {
+                        "test-uploads": {
+                            "storage": "filesystem",
+                            "config": {"root": upload_dir},
+                        }
+                    }
+                }
             },
+            "permissions": {"files-upload": True},
         },
     )
-
-
-async def _upload_as(ds, actor_id, filename="test.txt", content=b"hello"):
-    """Upload a file as a specific actor and return the file_id."""
-    cookies = {"ds_actor": ds.sign({"a": {"id": actor_id}}, "actor")}
-    prepare = await ds.client.post(
-        "/-/files/upload/test-uploads/-/prepare",
-        content=json.dumps(
-            {
-                "filename": filename,
-                "content_type": "text/plain",
-                "size": len(content),
-            }
-        ),
-        headers={"Content-Type": "application/json"},
-        cookies=cookies,
-    )
-    assert prepare.status_code == 200, prepare.text
-    data = prepare.json()
-
-    upload = await ds.client.post(
-        data["upload_url"],
-        content=(
-            b"--boundary\r\n"
-            b'Content-Disposition: form-data; name="upload_token"\r\n'
-            b"\r\n" + data["upload_token"].encode() + b"\r\n"
-            b"--boundary\r\n"
-            b'Content-Disposition: form-data; name="file"; filename="'
-            + filename.encode()
-            + b'"\r\n'
-            b"Content-Type: text/plain\r\n"
-            b"\r\n" + content + b"\r\n"
-            b"--boundary--\r\n"
-        ),
-        headers={"Content-Type": "multipart/form-data; boundary=boundary"},
-        cookies=cookies,
-    )
-    assert upload.status_code == 200, upload.text
-
-    complete = await ds.client.post(
-        "/-/files/upload/test-uploads/-/complete",
-        content=json.dumps({"upload_token": data["upload_token"]}),
-        headers={"Content-Type": "application/json"},
-        cookies=cookies,
-    )
-    assert complete.status_code == 201, complete.text
-    return complete.json()["file"]["id"]
 
 
 # --- FileResource action registration ---
@@ -106,9 +53,10 @@ def test_file_resource_used_for_edit_and_delete():
 
 @pytest.mark.asyncio
 async def test_source_level_delete_permission_still_works(datasette_all_permissions):
-    """A source-level files-delete grant should still allow deleting any file."""
+    """A source-level files-delete grant in datasette.yaml lets someone delete
+    a file they can see but do not own."""
     ds = datasette_all_permissions
-    data = await _upload_file(ds)
+    data = await _upload_file(ds, actor_id="alice", state="shared")
     file_id = data["file_id"]
 
     response = await ds.client.post(
@@ -122,9 +70,10 @@ async def test_source_level_delete_permission_still_works(datasette_all_permissi
 
 @pytest.mark.asyncio
 async def test_source_level_edit_permission_still_works(datasette_all_permissions):
-    """A source-level files-edit grant should still allow editing any file."""
+    """A source-level files-edit grant in datasette.yaml lets someone edit a
+    file they can see but do not own."""
     ds = datasette_all_permissions
-    data = await _upload_file(ds)
+    data = await _upload_file(ds, actor_id="alice", state="shared")
     file_id = data["file_id"]
 
     response = await ds.client.post(
@@ -140,15 +89,7 @@ async def test_source_level_edit_permission_still_works(datasette_all_permission
 
 OwnerPermissionCase = namedtuple(
     "OwnerPermissionCase",
-    (
-        "description",
-        "endpoint_path",
-        "body",
-        "owners_can_edit",
-        "owners_can_delete",
-        "actor",
-        "expect_status",
-    ),
+    ("description", "endpoint_path", "body", "state", "actor", "expect_status"),
 )
 
 OWNER_PERMISSION_CASES = (
@@ -156,8 +97,7 @@ OWNER_PERMISSION_CASES = (
         description="Owner can delete their own file",
         endpoint_path="/-/delete",
         body={},
-        owners_can_edit=False,
-        owners_can_delete=True,
+        state="private",
         actor="alice",
         expect_status=200,
     ),
@@ -165,62 +105,47 @@ OWNER_PERMISSION_CASES = (
         description="Owner can edit their own file",
         endpoint_path="/-/update",
         body={"update": {"search_text": "new"}},
-        owners_can_edit=True,
-        owners_can_delete=False,
+        state="private",
         actor="alice",
         expect_status=200,
     ),
     OwnerPermissionCase(
-        description="Owner cannot delete without owners_can_delete config",
+        description="Non-owner cannot delete a shared file they can see",
         endpoint_path="/-/delete",
         body={},
-        owners_can_edit=False,
-        owners_can_delete=False,
-        actor="alice",
-        expect_status=403,
-    ),
-    OwnerPermissionCase(
-        description="Owner cannot edit without owners_can_edit config",
-        endpoint_path="/-/update",
-        body={"update": {"search_text": "new"}},
-        owners_can_edit=False,
-        owners_can_delete=False,
-        actor="alice",
-        expect_status=403,
-    ),
-    OwnerPermissionCase(
-        description="owners_can_edit does not grant delete",
-        endpoint_path="/-/delete",
-        body={},
-        owners_can_edit=True,
-        owners_can_delete=False,
-        actor="alice",
-        expect_status=403,
-    ),
-    OwnerPermissionCase(
-        description="owners_can_delete does not grant edit",
-        endpoint_path="/-/update",
-        body={"update": {"search_text": "new"}},
-        owners_can_edit=False,
-        owners_can_delete=True,
-        actor="alice",
-        expect_status=403,
-    ),
-    OwnerPermissionCase(
-        description="Non-owner cannot delete even with owners_can_delete",
-        endpoint_path="/-/delete",
-        body={},
-        owners_can_edit=False,
-        owners_can_delete=True,
+        state="shared",
         actor="bob",
         expect_status=403,
     ),
     OwnerPermissionCase(
-        description="Non-owner cannot edit even with owners_can_edit",
+        description="Non-owner cannot edit a shared file they can see",
         endpoint_path="/-/update",
         body={"update": {"search_text": "new"}},
-        owners_can_edit=True,
-        owners_can_delete=False,
+        state="shared",
+        actor="bob",
+        expect_status=403,
+    ),
+    OwnerPermissionCase(
+        description="Non-owner cannot make a shared file private",
+        endpoint_path="/-/update",
+        body={"update": {"state": "private"}},
+        state="shared",
+        actor="bob",
+        expect_status=403,
+    ),
+    OwnerPermissionCase(
+        description="Non-owner cannot delete a private file",
+        endpoint_path="/-/delete",
+        body={},
+        state="private",
+        actor="bob",
+        expect_status=403,
+    ),
+    OwnerPermissionCase(
+        description="Non-owner cannot edit a private file",
+        endpoint_path="/-/update",
+        body={"update": {"search_text": "new"}},
+        state="private",
         actor="bob",
         expect_status=403,
     ),
@@ -234,48 +159,40 @@ OWNER_PERMISSION_CASES = (
     ids=[c.description for c in OWNER_PERMISSION_CASES],
 )
 async def test_owner_permission(
-    upload_dir,
-    description,
-    endpoint_path,
-    body,
-    owners_can_edit,
-    owners_can_delete,
-    actor,
-    expect_status,
+    upload_dir, description, endpoint_path, body, state, actor, expect_status
 ):
-    ds = _make_owner_datasette(
-        upload_dir,
-        owners_can_edit=owners_can_edit,
-        owners_can_delete=owners_can_delete,
-    )
+    ds = _make_owner_datasette(upload_dir)
     # Always upload as alice — actor param controls who attempts the action
-    file_id = await _upload_as(ds, "alice")
+    data = await _upload_file(ds, actor_id="alice", state=state)
+    file_id = data["file_id"]
 
-    cookies = {"ds_actor": ds.sign({"a": {"id": actor}}, "actor")}
     response = await ds.client.post(
         f"/-/files/{file_id}{endpoint_path}",
         content=json.dumps(body),
         headers={"Content-Type": "application/json"},
-        cookies=cookies,
+        cookies=actor_cookies(ds, actor),
     )
     assert response.status_code == expect_status
 
 
 @pytest.mark.asyncio
-async def test_anonymous_upload_no_owner(upload_dir):
-    """Files uploaded without an actor have no owner — owner permissions don't apply."""
-    ds = _make_owner_datasette(upload_dir, owners_can_delete=True)
-
-    # Upload without actor
-    data = await _upload_file(ds)
-    file_id = data["file_id"]
-
-    # Even with owners_can_delete, alice can't delete an ownerless file
-    cookies = {"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")}
+async def test_anonymous_upload_is_refused(upload_dir):
+    """Every uploaded file has an owner, so a logged-out visitor cannot upload
+    even where files-upload has been granted to everyone."""
+    ds = _make_owner_datasette(upload_dir)
     response = await ds.client.post(
-        f"/-/files/{file_id}/-/delete",
-        content=json.dumps({}),
+        "/-/files/upload/test-uploads/-/prepare",
+        content=json.dumps({"filename": "x.txt", "content_type": "text/plain"}),
         headers={"Content-Type": "application/json"},
-        cookies=cookies,
+        cookies=ANONYMOUS,
     )
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_uploader_becomes_owner(upload_dir):
+    ds = _make_owner_datasette(upload_dir)
+    data = await _upload_file(ds, actor_id="alice")
+    assert data["file"]["owner_id"] == "alice"
+    assert data["file"]["uploaded_by"] == "alice"
+    assert data["file"]["state"] == "private"

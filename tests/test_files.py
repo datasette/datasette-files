@@ -4,7 +4,13 @@ import json
 import os
 import sqlite3
 
-from conftest import _upload_file, _make_datasette, _wait_for_import
+from conftest import (
+    ANONYMOUS,
+    _make_datasette,
+    _upload_file,
+    _wait_for_import,
+    actor_cookies,
+)
 
 
 async def _bytes_stream(data: bytes):
@@ -340,12 +346,18 @@ async def test_upload_post_denied_without_permission(datasette_with_files):
 
 @pytest.mark.asyncio
 async def test_file_info_denied_without_permission(datasette_upload_allowed):
-    """Without files-browse permission, file info returns 403."""
+    """A private file's page is hidden from everyone but its owner."""
     ds = datasette_upload_allowed
     data = await _upload_file(ds)
     file_id = data["file_id"]
 
-    response = await ds.client.get(f"/-/files/{file_id}")
+    # Another signed-in member is told it is not shared with them
+    response = await ds.client.get(
+        f"/-/files/{file_id}", cookies=actor_cookies(ds, "bob")
+    )
+    assert response.status_code == 403
+    # A logged-out visitor is asked to sign in
+    response = await ds.client.get(f"/-/files/{file_id}", cookies=ANONYMOUS)
     assert response.status_code == 403
 
 
@@ -355,7 +367,11 @@ async def test_file_json_denied_without_permission(datasette_upload_allowed):
     data = await _upload_file(ds)
     file_id = data["file_id"]
 
-    response = await ds.client.get(f"/-/files/{file_id}.json")
+    response = await ds.client.get(
+        f"/-/files/{file_id}.json", cookies=actor_cookies(ds, "bob")
+    )
+    assert response.status_code == 403
+    response = await ds.client.get(f"/-/files/{file_id}.json", cookies=ANONYMOUS)
     assert response.status_code == 403
 
 
@@ -365,20 +381,29 @@ async def test_file_download_denied_without_permission(datasette_upload_allowed)
     data = await _upload_file(ds)
     file_id = data["file_id"]
 
-    response = await ds.client.get(f"/-/files/{file_id}/download")
+    response = await ds.client.get(
+        f"/-/files/{file_id}/download", cookies=actor_cookies(ds, "bob")
+    )
+    assert response.status_code == 403
+    response = await ds.client.get(f"/-/files/{file_id}/download", cookies=ANONYMOUS)
     assert response.status_code == 403
 
 
 @pytest.mark.asyncio
 async def test_batch_json_denied_without_permission(datasette_upload_allowed):
-    """batch.json excludes files from sources the actor cannot browse."""
+    """batch.json leaves out files the actor may not view."""
     ds = datasette_upload_allowed
     data = await _upload_file(ds)
     file_id = data["file_id"]
 
-    response = await ds.client.get(f"/-/files/batch.json?id={file_id}")
-    assert response.status_code == 200
-    assert response.json()["files"] == {}
+    for cookies in (actor_cookies(ds, "bob"), ANONYMOUS):
+        response = await ds.client.get(
+            f"/-/files/batch.json?id={file_id}", cookies=cookies
+        )
+        assert response.status_code == 200
+        assert response.json()["files"] == {}
+        # Only the fact that the ID is in use is given away
+        assert response.json()["not_shared"] == [file_id]
 
 
 # --- File info and download (with permission) ---
@@ -848,9 +873,9 @@ async def test_homepage_action_with_browse_permission(datasette_browse_allowed):
 
 @pytest.mark.asyncio
 async def test_homepage_action_without_permission(datasette_with_files):
-    """Homepage does not show 'Manage files' action without files-browse permission."""
+    """Logged-out visitors are not offered the 'Manage files' action."""
     ds = datasette_with_files
-    response = await ds.client.get("/")
+    response = await ds.client.get("/", cookies=ANONYMOUS)
     assert response.status_code == 200
     assert "Manage files" not in response.text
 
@@ -875,53 +900,62 @@ async def test_files_index_page(datasette_browse_allowed, upload_dir):
 
 @pytest.mark.asyncio
 async def test_files_index_no_permission(datasette_with_files):
-    """/-/files returns 403 when actor lacks files-browse permission."""
+    """/-/files is never open to logged-out visitors."""
     ds = datasette_with_files
-    response = await ds.client.get("/-/files")
+    response = await ds.client.get("/-/files", cookies=ANONYMOUS)
     assert response.status_code == 403
 
 
-@pytest.mark.asyncio
-async def test_files_index_multi_source(tmp_path):
-    """/-/files shows only sources the actor can browse."""
-    public_dir = str(tmp_path / "public")
-    private_dir = str(tmp_path / "private")
-    os.makedirs(public_dir)
-    os.makedirs(private_dir)
-
-    ds = Datasette(
+def _two_source_datasette(tmp_path):
+    """Two sources: "open-files" is shared with every member, while
+    "closed-files" is shared only with its collaborators. Only the default
+    test actor may upload to either."""
+    open_dir = str(tmp_path / "open")
+    closed_dir = str(tmp_path / "closed")
+    os.makedirs(open_dir)
+    os.makedirs(closed_dir)
+    return Datasette(
         memory=True,
         config={
             "plugins": {
                 "datasette-files": {
                     "sources": {
-                        "public-files": {
+                        "open-files": {
                             "storage": "filesystem",
-                            "config": {"root": public_dir},
+                            "config": {"root": open_dir},
+                            "audience": "members",
                         },
-                        "private-files": {
+                        "closed-files": {
                             "storage": "filesystem",
-                            "config": {"root": private_dir},
+                            "config": {"root": closed_dir},
+                            "audience": "collaborators",
                         },
                     }
                 }
             },
-            "permissions": {
-                "files-upload": True,
-                "files-browse": {
-                    "public-files": {"allow": True},
-                },
-            },
+            "permissions": {"files-upload": {"id": "tester"}},
         },
     )
 
-    await _upload_file(ds, source="public-files", filename="pub.txt", content=b"pub")
-    await _upload_file(ds, source="private-files", filename="priv.txt", content=b"priv")
 
+@pytest.mark.asyncio
+async def test_files_index_multi_source(tmp_path):
+    """/-/files shows only the sources the actor can use."""
+    ds = _two_source_datasette(tmp_path)
+    await _upload_file(ds, source="open-files", filename="pub.txt", content=b"pub")
+    await _upload_file(ds, source="closed-files", filename="priv.txt", content=b"priv")
+
+    # The uploader can use both
     response = await ds.client.get("/-/files")
     assert response.status_code == 200
-    assert "public-files" in response.text
-    assert "private-files" not in response.text
+    assert "open-files" in response.text
+    assert "closed-files" in response.text
+
+    # Another member only sees the source shared with members
+    response = await ds.client.get("/-/files", cookies=actor_cookies(ds, "bob"))
+    assert response.status_code == 200
+    assert "open-files" in response.text
+    assert "closed-files" not in response.text
 
 
 # --- Source files page ---
@@ -974,10 +1008,19 @@ async def test_source_files_page_hides_upload_without_permission(
 
 
 @pytest.mark.asyncio
-async def test_source_files_denied_without_browse(datasette_with_files):
-    """/-/files/source/{slug} returns 403 without files-browse permission."""
-    ds = datasette_with_files
-    response = await ds.client.get("/-/files/source/test-uploads")
+async def test_source_files_denied_without_browse(tmp_path):
+    """A source the actor cannot use looks the same as one that does not exist."""
+    ds = _two_source_datasette(tmp_path)
+    await ds.invoke_startup()
+    response = await ds.client.get(
+        "/-/files/source/closed-files", cookies=actor_cookies(ds, "bob")
+    )
+    assert response.status_code == 404
+    response = await ds.client.get(
+        "/-/files/source/open-files", cookies=actor_cookies(ds, "bob")
+    )
+    assert response.status_code == 200
+    response = await ds.client.get("/-/files/source/open-files", cookies=ANONYMOUS)
     assert response.status_code == 403
 
 
@@ -1026,137 +1069,100 @@ async def test_source_files_empty(datasette_browse_allowed):
 
 @pytest.mark.asyncio
 async def test_search_denied_without_permission(datasette_upload_allowed, upload_dir):
-    """Search returns empty results when actor lacks files-browse permission."""
+    """Search never returns another member's private file."""
     ds = datasette_upload_allowed
     await _upload_file(ds, filename="secret.txt", content=b"secret data")
 
-    response = await ds.client.get("/-/files/search.json")
+    response = await ds.client.get(
+        "/-/files/search.json", cookies=actor_cookies(ds, "bob")
+    )
     assert response.status_code == 200
-    data = response.json()
-    assert data["files"] == []
-    assert data["sources"] == []
+    assert response.json()["files"] == []
+
+    # ... and logged-out visitors cannot search at all
+    response = await ds.client.get("/-/files/search.json", cookies=ANONYMOUS)
+    assert response.status_code == 403
 
 
 @pytest.mark.asyncio
 async def test_search_with_fts_query_denied(datasette_upload_allowed, upload_dir):
-    """FTS search also returns empty when no browse permission."""
+    """Full-text search does not leak another member's private file."""
     ds = datasette_upload_allowed
     await _upload_file(ds, filename="secret.txt", content=b"secret data")
 
-    response = await ds.client.get("/-/files/search.json?q=secret")
+    response = await ds.client.get(
+        "/-/files/search.json?q=secret", cookies=actor_cookies(ds, "bob")
+    )
     assert response.status_code == 200
     assert response.json()["files"] == []
+    assert response.json()["total"] == 0
 
 
 @pytest.mark.asyncio
 async def test_search_multi_source_permission(tmp_path):
-    """Search only returns files from sources the actor can browse."""
-    public_dir = str(tmp_path / "public")
-    private_dir = str(tmp_path / "private")
-    os.makedirs(public_dir)
-    os.makedirs(private_dir)
-
-    ds = Datasette(
-        memory=True,
-        config={
-            "plugins": {
-                "datasette-files": {
-                    "sources": {
-                        "public-files": {
-                            "storage": "filesystem",
-                            "config": {"root": public_dir},
-                        },
-                        "private-files": {
-                            "storage": "filesystem",
-                            "config": {"root": private_dir},
-                        },
-                    }
-                }
-            },
-            "permissions": {
-                "files-upload": True,
-                "files-browse": {
-                    "public-files": {"allow": True},
-                    # private-files: no allow = default deny
-                },
-            },
-        },
-    )
-
-    # Upload to both sources
+    """Search only returns shared files from sources whose audience includes the actor."""
+    ds = _two_source_datasette(tmp_path)
     await _upload_file(
-        ds, source="public-files", filename="public-doc.txt", content=b"public"
+        ds,
+        source="open-files",
+        filename="open-doc.txt",
+        content=b"open",
+        state="shared",
     )
     await _upload_file(
-        ds, source="private-files", filename="private-doc.txt", content=b"private"
+        ds,
+        source="closed-files",
+        filename="closed-doc.txt",
+        content=b"closed",
+        state="shared",
     )
 
-    # Search should only return public files
-    response = await ds.client.get("/-/files/search.json")
+    response = await ds.client.get(
+        "/-/files/search.json", cookies=actor_cookies(ds, "bob")
+    )
     assert response.status_code == 200
     data = response.json()
     filenames = {f["filename"] for f in data["files"]}
-    assert "public-doc.txt" in filenames
-    assert "private-doc.txt" not in filenames
+    assert filenames == {"open-doc.txt"}
+    assert data["sources"] == ["open-files"]
 
-    # Only public-files should be in browsable sources
-    assert "public-files" in data["sources"]
-    assert "private-files" not in data["sources"]
+    # The uploader sees both
+    data = (await ds.client.get("/-/files/search.json")).json()
+    assert {f["filename"] for f in data["files"]} == {"open-doc.txt", "closed-doc.txt"}
 
 
 @pytest.mark.asyncio
 async def test_search_multi_source_fts_filtered(tmp_path):
-    """FTS search is also filtered by source permissions."""
-    public_dir = str(tmp_path / "public")
-    private_dir = str(tmp_path / "private")
-    os.makedirs(public_dir)
-    os.makedirs(private_dir)
-
-    ds = Datasette(
-        memory=True,
-        config={
-            "plugins": {
-                "datasette-files": {
-                    "sources": {
-                        "public-files": {
-                            "storage": "filesystem",
-                            "config": {"root": public_dir},
-                        },
-                        "private-files": {
-                            "storage": "filesystem",
-                            "config": {"root": private_dir},
-                        },
-                    }
-                }
-            },
-            "permissions": {
-                "files-upload": True,
-                "files-browse": {
-                    "public-files": {"allow": True},
-                },
-            },
-        },
-    )
-
-    # Both sources have a file named "report"
+    """Full-text search applies the same rule."""
+    ds = _two_source_datasette(tmp_path)
     await _upload_file(
-        ds, source="public-files", filename="report.txt", content=b"public report"
+        ds,
+        source="open-files",
+        filename="report.txt",
+        content=b"open report",
+        state="shared",
     )
     await _upload_file(
-        ds, source="private-files", filename="report.txt", content=b"private report"
+        ds,
+        source="closed-files",
+        filename="report.txt",
+        content=b"closed report",
+        state="shared",
     )
 
-    # FTS search for "report" should only return the public one
-    response = await ds.client.get("/-/files/search.json?q=report")
+    response = await ds.client.get(
+        "/-/files/search.json?q=report", cookies=actor_cookies(ds, "bob")
+    )
     assert response.status_code == 200
     data = response.json()
     assert len(data["files"]) == 1
-    assert data["files"][0]["source_slug"] == "public-files"
+    assert data["files"][0]["source_slug"] == "open-files"
+    assert data["total"] == 1
 
 
 @pytest.mark.asyncio
 async def test_search_actor_specific_permission(tmp_path):
-    """Search respects actor-specific permissions."""
+    """files-browse granted in config makes someone a viewer of a closed source."""
     upload_dir = str(tmp_path / "uploads")
     os.makedirs(upload_dir)
 
@@ -1169,12 +1175,13 @@ async def test_search_actor_specific_permission(tmp_path):
                         "team-files": {
                             "storage": "filesystem",
                             "config": {"root": upload_dir},
+                            "audience": "collaborators",
                         }
                     }
                 }
             },
             "permissions": {
-                "files-upload": True,
+                "files-upload": {"id": "tester"},
                 "files-browse": {
                     "team-files": {
                         "allow": {"id": "alice"},
@@ -1185,27 +1192,24 @@ async def test_search_actor_specific_permission(tmp_path):
     )
 
     await _upload_file(
-        ds, source="team-files", filename="team-doc.txt", content=b"team data"
+        ds,
+        source="team-files",
+        filename="team-doc.txt",
+        content=b"team data",
+        state="shared",
     )
 
-    # Anonymous user (no actor) gets empty results
-    response = await ds.client.get("/-/files/search.json")
-    assert response.status_code == 200
-    assert response.json()["files"] == []
-
-    # Alice can browse
+    # Alice was granted files-browse on the source
     response = await ds.client.get(
-        "/-/files/search.json",
-        cookies={"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")},
+        "/-/files/search.json", cookies=actor_cookies(ds, "alice")
     )
     assert response.status_code == 200
     assert len(response.json()["files"]) == 1
     assert response.json()["files"][0]["filename"] == "team-doc.txt"
 
-    # Bob cannot
+    # Bob was not
     response = await ds.client.get(
-        "/-/files/search.json",
-        cookies={"ds_actor": ds.sign({"a": {"id": "bob"}}, "actor")},
+        "/-/files/search.json", cookies=actor_cookies(ds, "bob")
     )
     assert response.status_code == 200
     assert response.json()["files"] == []
@@ -1216,7 +1220,7 @@ async def test_search_actor_specific_permission(tmp_path):
 
 @pytest.mark.asyncio
 async def test_file_info_actor_permission(tmp_path):
-    """File info respects actor-specific browse permission."""
+    """A shared file in a closed source is visible only to its collaborators."""
     upload_dir = str(tmp_path / "uploads")
     os.makedirs(upload_dir)
 
@@ -1229,12 +1233,13 @@ async def test_file_info_actor_permission(tmp_path):
                         "restricted": {
                             "storage": "filesystem",
                             "config": {"root": upload_dir},
+                            "audience": "collaborators",
                         }
                     }
                 }
             },
             "permissions": {
-                "files-upload": True,
+                "files-upload": {"id": "tester"},
                 "files-browse": {
                     "restricted": {
                         "allow": {"id": "alice"},
@@ -1245,26 +1250,28 @@ async def test_file_info_actor_permission(tmp_path):
     )
 
     data = await _upload_file(
-        ds, source="restricted", filename="secret.txt", content=b"secret"
+        ds,
+        source="restricted",
+        filename="secret.txt",
+        content=b"secret",
+        state="shared",
     )
     file_id = data["file_id"]
 
-    # Anonymous: 403
-    response = await ds.client.get(f"/-/files/{file_id}")
+    # Logged out: asked to sign in
+    response = await ds.client.get(f"/-/files/{file_id}", cookies=ANONYMOUS)
     assert response.status_code == 403
 
     # Alice: 200
     response = await ds.client.get(
-        f"/-/files/{file_id}",
-        cookies={"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")},
+        f"/-/files/{file_id}", cookies=actor_cookies(ds, "alice")
     )
     assert response.status_code == 200
     assert "secret.txt" in response.text
 
-    # Bob: 403
+    # Bob: not shared with him
     response = await ds.client.get(
-        f"/-/files/{file_id}",
-        cookies={"ds_actor": ds.sign({"a": {"id": "bob"}}, "actor")},
+        f"/-/files/{file_id}", cookies=actor_cookies(ds, "bob")
     )
     assert response.status_code == 403
 

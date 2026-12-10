@@ -12,18 +12,28 @@
     </p>
 </form>
 
+<p>
+    <a href="{{ urls.path('/-/files/search') }}">All files you can see</a>
+    {% if can_create_source %} &middot; <a href="{{ urls.path('/-/files/-/create-source') }}">Create a source</a>{% endif %}
+    {% if is_admin %} &middot; <a href="{{ urls.path('/-/files/owners') }}">File owners</a>{% endif %}
+</p>
+
 {% if sources %}
-<table>
+<table class="rows-and-columns">
     <thead>
         <tr>
             <th>Source</th>
-            <th>Files</th>
+            <th>Shared files are visible to</th>
+            <th>Owner</th>
+            <th>Files you can see</th>
         </tr>
     </thead>
     <tbody>
         {% for source in sources %}
         <tr>
-            <td><a href="{{ urls.path('/-/files/source/' ~ source.slug) }}">{{ source.slug }}</a></td>
+            <td><a href="{{ urls.path('/-/files/source/' ~ source.slug) }}">{{ source.label or source.slug }}</a>{% if source.label %} <small>({{ source.slug }})</small>{% endif %}</td>
+            <td>{{ source.audience_description }}</td>
+            <td>{{ source.owner_id or "" }}</td>
             <td>{{ source.file_count }}</td>
         </tr>
         {% endfor %}

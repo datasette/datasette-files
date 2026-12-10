@@ -52,76 +52,146 @@ plugins:
           root: /data/documents
 ```
 
-### Permissions
+### Ownership and sharing
 
-All access is **denied by default**. You must explicitly grant permissions in the `permissions:` block of your `datasette.yaml`.
+Every file has an **owner** and a **state**.
 
-There are four permission actions:
+- The owner is whoever uploaded the file. Ownership can be [transferred](#transferring-ownership).
+- The state is `private` or `shared`. A private file is visible only to its owner. A shared file is visible to the **audience** of the source it lives in.
 
-| Action | Description | Scoped to |
-|--------|-------------|-----------|
-| `files-browse` | Browse, search, view, and download files | Source |
-| `files-upload` | Upload files to a source | Source |
-| `files-edit` | Edit file metadata (e.g. search text) | File |
-| `files-delete` | Delete files from a source | File |
+Each source has an `audience`, which says who its shared files reach:
 
-`files-browse` and `files-upload` are scoped to a source — granting them allows the action on all files in that source. `files-edit` and `files-delete` are scoped to individual files, but a source-level grant cascades to all files within it.
+| Audience | A shared file in this source is visible to |
+|----------|--------------------------------------------|
+| `members` (the default) | every signed-in user |
+| `collaborators` | people granted `files-browse` on the source, and its owner |
+| `public` | anyone, including logged-out visitors - only if `allow_public_sources` is set |
 
-CSV/TSV import also requires Datasette's built-in `create-table` and `insert-row` permissions on the target database. See [Built-in CSV import action](#built-in-csv-import-action) for details.
-
-**Grant access to everyone (all sources):**
-
-```yaml
-permissions:
-  files-browse: true
-  files-upload: true
-```
-
-**Grant access to a specific user:**
-
-```yaml
-permissions:
-  files-browse:
-    id: alice
-  files-upload:
-    id: alice
-```
-
-**Per-source permissions:**
-
-```yaml
-permissions:
-  files-browse:
-    public-files:
-      allow: true
-    private-files:
-      allow:
-        id: alice
-  files-upload:
-    public-files:
-      allow:
-        id: alice
-```
-
-#### Owner permissions
-
-By default, anyone with `files-edit` or `files-delete` permission on a source can edit or delete any file in that source. You can restrict edit and delete so that users can only act on files they uploaded themselves:
+A source also has a `default_state`, the state new uploads start in. It defaults to `private`.
 
 ```yaml
 plugins:
   datasette-files:
-    owners_can_edit: true
-    owners_can_delete: true
     sources:
-      my-files:
+      library:
         storage: filesystem
         config:
-          root: /data/uploads
+          root: /data/library
+        audience: members
+        default_state: private
+        permissions:
+          files-upload:
+            id: "*"
 ```
 
-With these settings, the uploader of each file gains edit or delete permission on their own files — without needing a source-level `files-edit` or `files-delete` grant. Actors who *do* have a source-level grant (e.g. admins) can still act on any file in that source.
+A file ID such as `df-01j5a3b4c5d6e7f8g9h0jkmnpq` is an identifier, not a secret. Anyone can write one into a table, but it only displays for people who are allowed to see that file. Everyone else sees the ID with "File not shared with you". They learn that a file with that ID exists, and nothing else about it: not its name, owner, type or size. An ID that belongs to no file shows "File not found".
 
-Files uploaded without an authenticated actor have no owner, so they can only be managed by actors with source-level grants.
+**Logged-out visitors** never see a file unless it is shared, its source's audience is `public`, and the operator has set `allow_public_sources: true` in the plugin configuration. No permission grant can change that. They can never list or search files.
+
+**Who can do what**
+
+| | Owner | Someone in the audience | Files admin | Logged-out |
+|---|---|---|---|---|
+| View a private file | yes | no | yes | no |
+| View a shared file | yes | yes | yes | only in a public source |
+| Find files in search and the file picker | own and shared | shared | all | never |
+| Edit metadata, change state, delete | yes | no | yes | no |
+| Transfer ownership | yes | no | yes | no |
+
+A file created by a plugin can have no owner. It is managed by the owner of its source and by files admins.
+
+### Permissions
+
+| Action | Description | Scoped to |
+|--------|-------------|-----------|
+| `files-browse` | See the shared files in a source | Source |
+| `files-upload` | Upload files to a source | Source |
+| `files-manage` | Change a source's settings and who it is shared with | Source |
+| `files-edit` | Edit a file's metadata and sharing state | File |
+| `files-delete` | Delete a file | File |
+| `files-create-source` | Create new sources | Instance |
+| `files-admin` | See and manage every file, and reassign ownership | Instance |
+
+You do not need to grant `files-browse`, `files-edit` or `files-delete` for the rules above to work: owners can always edit and delete their own files, and a source's audience decides who can browse it. Grant them when you want to go further, for example to let a named person see the shared files in a `collaborators` source.
+
+Uploading always requires a signed-in user, because every upload needs an owner.
+
+The recommended place to grant source permissions is a `permissions:` block on the source, which works the same way as the `permissions:` block on a database or table:
+
+```yaml
+plugins:
+  datasette-files:
+    sources:
+      project-files:
+        storage: filesystem
+        config:
+          root: /data/project
+        audience: collaborators
+        permissions:
+          files-upload:
+            id: [alice, bob]
+          files-browse:
+            id: carol
+```
+
+Instance-wide actions go in the root `permissions:` block:
+
+```yaml
+permissions:
+  files-admin:
+    id: root
+  files-create-source:
+    id: "*"
+```
+
+The root block also accepts the source actions. `files-upload: true` there applies to **every** source, including ones that people create later, so prefer the per-source form if you let people create sources.
+
+CSV/TSV import also requires Datasette's built-in `create-table` and `insert-row` permissions on the target database. See [Built-in CSV import action](#built-in-csv-import-action) for details.
+
+#### Sharing a file
+
+The owner switches a file between private and shared on its page at `/-/files/{file_id}`, or with the update API:
+
+```bash
+curl -X POST "http://localhost:8001/-/files/df-.../-/update" \
+  -H "Content-Type: application/json" \
+  -d '{"update": {"state": "shared"}}'
+```
+
+Making a file private again takes effect immediately, everywhere it is referenced.
+
+#### Transferring ownership
+
+The owner, or a files admin, can give a file to someone else on its page or with the API. A private file stays private, and becomes private to its new owner. Only a files admin can leave a file with no owner (`"owner_id": null`).
+
+```bash
+curl -X POST "http://localhost:8001/-/files/df-.../-/transfer" \
+  -H "Content-Type: application/json" \
+  -d '{"owner_id": "bob"}'
+```
+
+Holders of `files-admin` get a page at `/-/files/owners` listing how many files each person owns, how many of those are private and shared, and a form to reassign all of one person's files to someone else - for when somebody leaves.
+
+Every change of state or owner is recorded in the `datasette_files_audit` table, shown on the file's page, and sent as a `files-state-changed` or `files-transferred` [event](https://docs.datasette.io/en/latest/events.html).
+
+#### Sources that people create
+
+Set `new_source_storage` to let people with `files-create-source` make their own sources at `/-/files/-/create-source`. All of those sources keep their files in that one storage backend, each under its own path prefix:
+
+```yaml
+plugins:
+  datasette-files:
+    new_source_storage:
+      storage: filesystem
+      config:
+        root: /data/projects
+```
+
+Whoever creates a source owns it. The owner can upload to it, change its audience and default state, and hand it to someone else. A source's short name cannot be changed or reused.
+
+To share a source with named people or groups, install [datasette-acl](https://github.com/datasette/datasette-acl). It offers three roles on a source: Viewer (see shared files), Editor (also upload) and Manager (also change settings and collaborators). Without it, a source set to `collaborators` is visible only to its owner and to anyone granted `files-browse` in `datasette.yaml`.
+
+Files admins, and whoever controls the storage backend, can read every file whatever these settings say.
 
 ### Uploading files
 
@@ -282,14 +352,19 @@ Once a column is assigned the `file` type, store a `df-...` ID returned from the
 | `GET` | `/-/files/source/{source_slug}` | Source file listing page, with upload UI if allowed (HTML) |
 | `GET` | `/-/files/search` | Search files (HTML) |
 | `GET` | `/-/files/search.json?q=&source=&_next=` | Search files with keyset pagination (JSON) |
-| `GET` | `/-/files/sources.json` | List configured sources |
+| `GET` | `/-/files/sources.json` | List the sources you can use, with what you can do in each |
+| `GET`, `POST` | `/-/files/-/create-source` | Create a source (form or JSON) |
+| `GET`, `POST` | `/-/files/source/{source_slug}/-/settings` | View or change a source's settings |
+| `GET` | `/-/files/owners`, `/-/files/owners.json` | File counts per owner, for files admins |
+| `POST` | `/-/files/owners/-/reassign` | Move all of one owner's files to another |
 | `GET` | `/-/files/batch.json?id=df-...&id=df-...` | Bulk file metadata |
 | `GET` | `/-/files/upload/{source_slug}` | Dedicated upload page (HTML) |
 | `POST` | `/-/files/upload/{source_slug}/-/prepare` | Prepare upload (get instructions) |
 | `POST` | `/-/files/upload/{source_slug}/-/upload` | Upload file content |
 | `POST` | `/-/files/upload/{source_slug}/-/complete` | Complete upload (register file) |
 | `POST` | `/-/files/{file_id}/-/delete` | Delete a file |
-| `POST` | `/-/files/{file_id}/-/update` | Update file metadata |
+| `POST` | `/-/files/{file_id}/-/update` | Update file metadata or sharing state |
+| `POST` | `/-/files/{file_id}/-/transfer` | Give a file to another owner |
 | `GET` | `/-/files/{file_id}` | File info page (HTML) |
 | `GET` | `/-/files/{file_id}.json` | File metadata (JSON) |
 | `GET` | `/-/files/{file_id}/thumbnail` | Generated thumbnail or SVG file-type icon |
@@ -328,6 +403,39 @@ The `File` object has the following attributes:
 | `uploaded_by` | `str` or `None` | Actor ID of the uploader |
 | `created_at` | `datetime` | UTC timezone-aware datetime of upload |
 | `metadata` | `dict` | Arbitrary metadata dict |
+
+### `create_file(datasette, *, source, filename, content, owner_id, state, content_type=None, search_text="")`
+
+Store bytes as a new file and return a `File`. `owner_id` and `state` have no defaults, so code that creates a file has to decide who controls it and who can see it.
+
+```python
+from datasette_files import create_file
+
+file = await create_file(
+    datasette,
+    source="agent-attachments",
+    filename="screenshot.png",
+    content=png_bytes,
+    content_type="image/png",
+    owner_id=actor["id"],  # or None for a file with no owner
+    state="private",  # or "shared"
+)
+print(file.id)
+```
+
+### `get_file_for_actor(datasette, actor, file_id)` and `can_view_file(datasette, actor, file_id)`
+
+`get_file()` makes no permission check. When a file ID came from a visitor, use `get_file_for_actor()`, which returns `None` unless that actor may view the file, or `can_view_file()` which returns a boolean. Both apply the same rule as every datasette-files endpoint.
+
+### `set_file_state(datasette, file_id, state, *, actor=None)` and `transfer_file(datasette, file_id, owner_id, *, actor=None)`
+
+Change a file's state or owner. Neither checks permissions; `actor` is recorded as who made the change.
+
+### `create_source(datasette, *, slug, owner_id, label=None, audience="collaborators", default_state="private")`
+
+Create a source inside `new_source_storage`.
+
+The `File` object also has `owner_id` and `state` attributes.
 
 ### `file.read(max_bytes=None)`
 
@@ -432,7 +540,7 @@ datasette-files ships with a built-in `file_actions` implementation that adds an
 2. A POST endpoint that imports the CSV into a new database table with automatic type detection (integers, floats, and text)
 3. A progress page showing import status
 
-Importing requires `files-browse` permission on the file's source **plus** Datasette's `create-table` and `insert-row` permissions on the target database. The import will be rejected if the target table already exists.
+Importing requires being able to view the file **plus** Datasette's `create-table` and `insert-row` permissions on the target database. The new table's own permissions then decide who can see the imported data, so importing a private file into a widely visible table exposes its contents. The import will be rejected if the target table already exists.
 
 ## Plugin hook: `register_files_storage_types`
 

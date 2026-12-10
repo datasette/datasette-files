@@ -1,17 +1,25 @@
 {% extends "base.html" %}
 
-{% block title %}{{ source_slug }}{% endblock %}
+{% block title %}{{ source.label or source_slug }}{% endblock %}
 
 {% block content %}
-<h1>{{ source_slug }}</h1>
+<h1>{{ source.label or source_slug }}</h1>
+
+<p>
+    Files in this source start out
+    <strong>{{ "private to their owner" if source.default_state == "private" else "shared" }}</strong>.
+    A shared file here is visible to <strong>{{ audience_description }}</strong>.
+    {% if source.owner_id %}Managed by {{ source.owner_id }}.{% endif %}
+    {% if can_manage %}<a href="{{ urls.path('/-/files/source/' ~ source_slug ~ '/-/settings') }}">Source settings</a>{% endif %}
+</p>
 
 {% if can_upload %}
-<datasette-file-upload source="{{ source_slug }}"></datasette-file-upload>
+<datasette-file-upload source="{{ source_slug }}" default-state="{{ source.default_state }}" audience="{{ audience_description }}"></datasette-file-upload>
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'datasette-file-upload.js') }}"></script>
 {% endif %}
 
 {% if files %}
-<p>{{ total }} file{{ "s" if total != 1 else "" }}</p>
+<p>{{ total }} file{{ "s" if total != 1 else "" }} you can see</p>
 {% set show_source = False %}
 {% include "_files_table.html" with context %}
 
@@ -27,6 +35,6 @@
 </p>
 {% endif %}
 {% else %}
-<p>No files in this source.</p>
+<p>No files in this source that you can see.</p>
 {% endif %}
 {% endblock %}

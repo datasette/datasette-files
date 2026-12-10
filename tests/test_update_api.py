@@ -3,7 +3,7 @@
 import pytest
 import json
 
-from conftest import _upload_file
+from conftest import _upload_file, actor_cookies
 
 
 @pytest.mark.asyncio
@@ -25,14 +25,16 @@ async def test_update_search_text(datasette_all_permissions):
 
 @pytest.mark.asyncio
 async def test_update_requires_edit_permission(datasette_browse_allowed):
+    """Someone who can see a shared file still cannot edit it."""
     ds = datasette_browse_allowed
-    data = await _upload_file(ds)
+    data = await _upload_file(ds, state="shared")
     file_id = data["file_id"]
 
     response = await ds.client.post(
         f"/-/files/{file_id}/-/update",
         content=json.dumps({"update": {"search_text": "test"}}),
         headers={"Content-Type": "application/json"},
+        cookies=actor_cookies(ds, "bob"),
     )
     assert response.status_code == 403
 

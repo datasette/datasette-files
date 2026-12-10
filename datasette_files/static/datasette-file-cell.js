@@ -2,6 +2,9 @@
 // Batch-fetches metadata for all instances on the page in a single request.
 
 const BATCH_DELAY = 50; // ms to wait for more elements before fetching
+// Cache marker for a file that exists but is not shared with this viewer.
+// A missing file is cached as null.
+const NOT_SHARED = Object.freeze({ notShared: true });
 let _pendingIds = new Set();
 let _batchTimer = null;
 let _cache = {}; // file-id -> metadata (or Promise)
@@ -32,6 +35,10 @@ async function _runBatch() {
     const data = await resp.json();
     for (const [id, meta] of Object.entries(data.files)) {
       _cache[id] = meta;
+    }
+    // Files that exist but that this viewer may not see
+    for (const id of data.not_shared || []) {
+      _cache[id] = NOT_SHARED;
     }
     // Mark missing IDs so we don't re-fetch
     for (const id of ids) {
@@ -120,10 +127,12 @@ class DatasetteFile extends HTMLElement {
 
     // Server-rendered fallback link is already inside — leave it until JS hydrates
 
-    if (_cache[this._fileId]) {
+    if (_cache[this._fileId] === NOT_SHARED) {
+      this._renderNotShared();
+    } else if (_cache[this._fileId]) {
       this._render(_cache[this._fileId]);
     } else if (_cache[this._fileId] === null) {
-      // Already fetched, not found — leave as raw ID
+      this._renderMissing();
     } else {
       _pendingIds.add(this._fileId);
       _scheduleBatch();
@@ -133,9 +142,57 @@ class DatasetteFile extends HTMLElement {
   _onBatchComplete() {
     if (!this._fileId) return;
     const meta = _cache[this._fileId];
-    if (meta) {
+    if (meta === NOT_SHARED) {
+      this._renderNotShared();
+    } else if (meta) {
       this._render(meta);
+    } else if (meta === null) {
+      this._renderMissing();
     }
+  }
+
+  /**
+   * The file ID, as plain text. IDs already appear in JSON, exports and
+   * facets, so showing one here gives nothing away, and it lets someone
+   * quote it when asking for access.
+   */
+  _idElement() {
+    const code = document.createElement("code");
+    code.className = "datasette-file-id";
+    code.textContent = this._fileId;
+    code.style.cssText = "font-size:0.85em;color:#374151;";
+    return code;
+  }
+
+  _note(className, text, italic) {
+    const span = document.createElement("span");
+    span.className = className;
+    span.style.cssText =
+      "display:block;color:#6b7280;font-size:0.9em;white-space:nowrap;margin-top:2px;" +
+      (italic ? "font-style:italic;" : "");
+    span.appendChild(document.createTextNode(text));
+    return span;
+  }
+
+  /** A file is attached here, but its owner has not shared it with this viewer. */
+  _renderNotShared() {
+    this.innerHTML = "";
+    this.title = "A file is attached here, but it has not been shared with you";
+    this.appendChild(this._idElement());
+    const note = this._note("datasette-file-not-shared", "File not shared with you", false);
+    note.insertAdjacentHTML(
+      "afterbegin",
+      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px;margin-right:4px;"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>'
+    );
+    this.appendChild(note);
+  }
+
+  /** The ID here does not belong to any file: it was deleted, or never existed. */
+  _renderMissing() {
+    this.innerHTML = "";
+    this.title = "No file has this ID. It may have been deleted.";
+    this.appendChild(this._idElement());
+    this.appendChild(this._note("datasette-file-missing", "File not found", true));
   }
 
   _render(meta) {
@@ -163,6 +220,18 @@ class DatasetteFile extends HTMLElement {
       size.textContent = "\u00a0(" + _formatSize(meta.size) + ")";
       size.style.cssText = "color:#666;font-size:0.9em;";
       this.appendChild(size);
+    }
+
+    if (meta.state === "private") {
+      // Whoever can see a private file here is its owner or an admin. Make
+      // it plain that nobody else looking at this table can see it.
+      const badge = document.createElement("a");
+      badge.href = meta.info_url;
+      badge.className = "datasette-file-private";
+      badge.textContent = meta.is_owner ? "Private \u00b7 only you" : "Private";
+      badge.title = "Other people see \u201cFile not shared with you\u201d here. Open the file to share it.";
+      badge.style.cssText = "margin-left:6px;padding:1px 6px;border-radius:3px;background:#FEF3C7;color:#92400E;font-size:0.8em;text-decoration:none;white-space:nowrap;";
+      this.appendChild(badge);
     }
 
   }

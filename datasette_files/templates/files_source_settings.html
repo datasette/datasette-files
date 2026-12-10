@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}Settings for {{ source.label or source_slug }}{% endblock %}
+
+{% block content %}
+<h1>Settings for {{ source.label or source_slug }}</h1>
+
+<p><a href="{{ urls.path('/-/files/source/' ~ source_slug) }}">Back to the files in this source</a></p>
+
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+
+{% if not editable %}
+<p>This source is defined in <code>datasette.yaml</code>, so its settings are changed there.</p>
+<table class="rows-and-columns">
+    <tr><th>Shared files are visible to</th><td>{{ audience_description }}</td></tr>
+    <tr><th>New uploads start out</th><td>{{ source.default_state }}</td></tr>
+</table>
+{% else %}
+<form method="post" action="{{ urls.path('/-/files/source/' ~ source_slug ~ '/-/settings') }}" id="source-settings-form">
+    <p>
+        <label for="source-label">Title</label><br>
+        <input type="text" id="source-label" name="label" value="{{ source.label or '' }}" style="width: 24em;">
+    </p>
+    <p>
+        <label for="source-audience">Shared files in this source are visible to</label><br>
+        <select id="source-audience" name="audience" data-current="{{ source.audience }}">
+            {% for value, label in audiences %}
+            <option value="{{ value }}"{% if value == source.audience %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <br><small>This source has {{ shared_count }} shared file{{ "" if shared_count == 1 else "s" }}, including any that other people uploaded. Changing this changes who can see all of them.</small>
+    </p>
+    <p>
+        <label for="source-default-state">New uploads start out</label><br>
+        <select id="source-default-state" name="default_state">
+            <option value="shared"{% if source.default_state == "shared" %} selected{% endif %}>Shared with the audience above</option>
+            <option value="private"{% if source.default_state == "private" %} selected{% endif %}>Private to whoever uploaded them</option>
+        </select>
+    </p>
+    {% if can_transfer %}
+    <p>
+        <label for="source-owner">Owner</label><br>
+        <input type="text" id="source-owner" name="owner_id" value="{{ source.owner_id or '' }}">
+        <br><small>The owner can upload here, change these settings and manage collaborators. Enter another actor ID to hand the source over.</small>
+    </p>
+    {% endif %}
+    <p><button type="submit">Save settings</button></p>
+</form>
+<script>
+document.getElementById("source-settings-form").addEventListener("submit", function (event) {
+  var select = document.getElementById("source-audience");
+  var order = ["collaborators", "members", "public"];
+  if (order.indexOf(select.value) > order.indexOf(select.dataset.current)) {
+    var count = {{ shared_count }};
+    if (!confirm("This makes " + count + " shared file" + (count === 1 ? "" : "s") + " in this source visible to more people, including files other people uploaded. Continue?")) {
+      event.preventDefault();
+    }
+  }
+});
+</script>
+{% endif %}
+
+<h2>Collaborators</h2>
+{% if acl_url %}
+<p>Add people or groups as Viewers (see shared files), Editors (also upload) or Managers (also change these settings).</p>
+<p><a href="{{ acl_url }}">Manage who this source is shared with</a></p>
+{% else %}
+<p>Install <code>datasette-acl</code> to share this source with named people and groups. Without it, a source set to "Collaborators" is visible only to its owner.</p>
+{% endif %}
+
+<p><small>Files admins, and whoever runs the storage these files are kept in, can read every file here whatever these settings say.</small></p>
+{% endblock %}

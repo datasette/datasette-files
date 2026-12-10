@@ -182,6 +182,14 @@ const PICKER_STYLES = `
     display: block;
     font-size: 0.78rem;
   }
+  .share-row {
+    align-items: center;
+    color: var(--muted);
+    display: flex;
+    font-size: 0.82rem;
+    gap: 6px;
+    margin-top: 8px;
+  }
   .empty {
     color: var(--muted);
     cursor: default;
@@ -359,6 +367,10 @@ class DatasetteFilePicker extends HTMLElement {
                 <input type="file" class="file-input">
                 <button class="upload-btn">Upload</button>
               </div>
+              <label class="share-row">
+                <input type="checkbox" class="share-checkbox">
+                <span class="share-label">Share this file</span>
+              </label>
               <div class="upload-status"></div>
             </details>
           </div>
@@ -376,6 +388,10 @@ class DatasetteFilePicker extends HTMLElement {
     this._fileInput = this.shadowRoot.querySelector(".file-input");
     this._uploadBtn = this.shadowRoot.querySelector(".upload-btn");
     this._uploadStatus = this.shadowRoot.querySelector(".upload-status");
+    this._shareCheckbox = this.shadowRoot.querySelector(".share-checkbox");
+    this._shareLabel = this.shadowRoot.querySelector(".share-label");
+    this._sourcesBySlug = {};
+    this._sourceSelect.addEventListener("change", () => this._syncShareOption());
 
     // Add remove button if there's a current file
     if (currentFileId) {
@@ -512,16 +528,17 @@ class DatasetteFilePicker extends HTMLElement {
       const parts = [];
       if (f.size != null) parts.push(_formatSize(f.size));
       if (f.source_slug) parts.push(f.source_slug);
+      if (f.state) parts.push(f.state === "private" ? "Private" : "Shared");
       meta.textContent = parts.join(" \u00b7 ");
       info.appendChild(meta);
 
       li.appendChild(info);
 
-      li.addEventListener("click", () => this._done(f.id));
+      li.addEventListener("click", () => this._choose(f));
       li.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          this._done(f.id);
+          this._choose(f);
         } else if (e.key === "ArrowDown") {
           e.preventDefault();
           const next = li.nextElementSibling;
@@ -542,7 +559,8 @@ class DatasetteFilePicker extends HTMLElement {
       const resp = await fetch("/-/files/sources.json");
       if (!resp.ok) return;
       const data = await resp.json();
-      const uploadable = data.sources.filter((s) => s.capabilities.can_upload);
+      for (const s of data.sources) this._sourcesBySlug[s.slug] = s;
+      const uploadable = data.sources.filter((s) => s.can_upload);
       if (uploadable.length === 0) {
         this.shadowRoot.querySelector(".upload-section").style.display = "none";
         return;
@@ -551,15 +569,52 @@ class DatasetteFilePicker extends HTMLElement {
       for (const s of uploadable) {
         const opt = document.createElement("option");
         opt.value = s.slug;
-        opt.textContent = s.slug;
+        opt.textContent = s.label || s.slug;
         this._sourceSelect.appendChild(opt);
       }
       if (uploadable.length === 1) {
         this._sourceSelect.style.display = "none";
       }
+      this._syncShareOption();
     } catch {
       this.shadowRoot.querySelector(".upload-section").style.display = "none";
     }
+  }
+
+  /** Show who a new upload would be shared with, defaulting to the source's own default. */
+  _syncShareOption() {
+    const source = this._sourcesBySlug[this._sourceSelect.value];
+    if (!source) return;
+    this._shareLabel.textContent = `Share with ${source.audience_description} (otherwise only you can see it)`;
+    this._shareCheckbox.checked = source.default_state === "shared";
+  }
+
+  /**
+   * A private file is only visible to its owner, so anyone else looking at
+   * the table would see "File not shared with you". Offer to share it first.
+   */
+  async _choose(f) {
+    if (f.state === "private") {
+      const source = this._sourcesBySlug[f.source_slug];
+      const audience = source ? source.audience_description : "the people this source is shared with";
+      const share = window.confirm(
+        `"${f.filename}" is private, so other people looking at this table will see "File not shared with you".\n\n` +
+        `Share it with ${audience}?\n\nOK shares it. Cancel attaches it and keeps it private.`
+      );
+      if (share) {
+        try {
+          const resp = await fetch(`/-/files/${f.id}/-/update`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ update: { state: "shared" } }),
+          });
+          if (!resp.ok) throw new Error(`could not share (${resp.status})`);
+        } catch (err) {
+          window.alert(`The file was attached but is still private: ${err.message}`);
+        }
+      }
+    }
+    this._done(f.id);
   }
 
   async _handleUpload() {
@@ -585,6 +640,7 @@ class DatasetteFilePicker extends HTMLElement {
           filename: file.name,
           content_type: file.type || "application/octet-stream",
           size: file.size,
+          state: this._shareCheckbox.checked ? "shared" : "private",
         }),
       });
       if (!prepResp.ok) {

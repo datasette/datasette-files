@@ -130,7 +130,9 @@ async def test_get_file_metadata_fields(datasette_all_permissions):
     from datasette_files import get_file
 
     file = await get_file(ds, uploaded["file_id"])
-    assert file.uploaded_by is None  # anonymous upload
+    assert file.uploaded_by == "tester"
+    assert file.owner_id == "tester"
+    assert file.state == "private"
     assert isinstance(file.created_at, datetime)
     assert file.created_at.tzinfo is timezone.utc
     assert isinstance(file.metadata, dict)

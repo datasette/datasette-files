@@ -1,5 +1,8 @@
 {% if files %}
-<style>.files-listing td, .files-listing th { padding: 0.4em 0.5em; } .files-listing th { font-weight: bold; } .files-listing td:last-child, .files-listing th:last-child { padding-right: 0; }</style>
+<style>.files-listing td, .files-listing th { padding: 0.4em 0.5em; } .files-listing th { font-weight: bold; } .files-listing td:last-child, .files-listing th:last-child { padding-right: 0; }
+.dsf-state { display: inline-block; padding: 0.1em 0.5em; border-radius: 3px; font-size: 0.85em; white-space: nowrap; }
+.dsf-state-private { background: #FEF3C7; color: #92400E; }
+.dsf-state-shared { background: #DCFCE7; color: #166534; }</style>
 <table class="files-listing">
     <thead>
         <tr>
@@ -7,6 +10,8 @@
             <th>Type</th>
             <th>Size</th>
             {% if show_source %}<th>Source</th>{% endif %}
+            <th>Owner</th>
+            <th>Sharing</th>
             <th>Uploaded</th>
         </tr>
     </thead>
@@ -22,6 +27,8 @@
             <td>{{ file.content_type or "" }}</td>
             <td>{{ file.size }} bytes</td>
             {% if show_source %}<td><a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_slug }}</a></td>{% endif %}
+            <td>{% if file.owner_id %}{{ file.owner_id }}{% if actor_id and file.owner_id == actor_id %} (you){% endif %}{% else %}<em>no owner</em>{% endif %}</td>
+            <td><span class="dsf-state dsf-state-{{ file.state }}">{{ "Private" if file.state == "private" else "Shared" }}</span></td>
             <td>{{ file.created_at }}</td>
         </tr>
         {% endfor %}

@@ -1,0 +1,82 @@
+# Demo of file ownership and sharing in datasette-files.
+#
+# Sign in as the datasette-debug-gotham actors (clark, lois, jimmy at the
+# Daily Planet; bruce, alfred, selina at the Gotham Gazette) to see what
+# each of them can and cannot see.
+
+plugins:
+  datasette-files:
+    sources:
+      # A source defined here is managed here: its settings cannot be
+      # changed from the web interface.
+      newsroom:
+        label: Newsroom library
+        storage: filesystem
+        config:
+          root: workspace/files/newsroom
+        # A shared file here is visible to every signed-in user
+        audience: members
+        # ... but uploads start out private to whoever uploaded them
+        default_state: private
+        # Any signed-in user may upload here
+        permissions:
+          files-upload:
+            id: "*"
+      agent-attachments:
+        label: Agent attachments
+        storage: filesystem
+        config:
+          root: workspace/files/agent
+        # Nobody has been made a collaborator, so even a shared file here
+        # reaches only its owner
+        audience: collaborators
+        default_state: private
+    # Sources that people create in the web interface keep their files
+    # here, each under its own sub-directory
+    new_source_storage:
+      storage: filesystem
+      config:
+        root: workspace/files/projects
+    # Leave this off and no file is ever served to a logged-out visitor
+    # allow_public_sources: true
+
+  datasette-agent:
+    # Files attached to agent chats are stored here, private to their owner
+    attachments_source: agent-attachments
+
+  datasette-llm:
+    default_model: gpt-5.4-mini
+    purposes:
+      agent:
+        model: gpt-5.4-mini
+        models:
+          - gpt-5.4-mini
+          - echo
+
+permissions:
+  # Daily Planet staff may create their own sources
+  files-create-source:
+    newsroom: daily-planet
+  # Alfred sees every file and can reassign ownership
+  files-admin:
+    id: alfred
+  # ... and can manage groups in datasette-acl
+  datasette-acl:
+    id: alfred
+  # Any signed-in user may chat with the agent
+  datasette-agent:
+    id: "*"
+
+databases:
+  newsdesk:
+    permissions:
+      insert-row:
+        id: "*"
+      update-row:
+        id: "*"
+      delete-row:
+        id: "*"
+    tables:
+      stories:
+        column_types:
+          photo: file

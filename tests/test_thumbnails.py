@@ -3,7 +3,7 @@ import io
 import os
 import pytest
 from PIL import Image
-from conftest import _make_datasette, _upload_file
+from conftest import ANONYMOUS, _make_datasette, _upload_file, actor_cookies
 from datasette_files.base import ThumbnailResult
 
 # --- Group 1: SVG icon generation ---
@@ -122,7 +122,13 @@ async def test_thumbnail_endpoint_for_text_file(datasette_browse_allowed, upload
     response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/svg+xml"
-    assert "cache-control" not in response.headers
+    # Never served stale: either revalidated so the access check re-runs,
+    # or (Datasette 1.0a42+, which decides this for signed-in requests)
+    # not stored at all
+    assert response.headers["cache-control"] in (
+        "private, no-cache",
+        "private, no-store",
+    )
     assert "TXT" in response.text
 
 
@@ -170,10 +176,15 @@ async def test_thumbnail_not_found(datasette_browse_allowed):
 
 @pytest.mark.asyncio
 async def test_thumbnail_permission_denied(datasette_upload_allowed, upload_dir):
+    """A thumbnail is guarded exactly like the file it was made from."""
     ds = datasette_upload_allowed
     data = await _upload_file(ds)
     file_id = data["file_id"]
-    response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
+    response = await ds.client.get(
+        f"/-/files/{file_id}/thumbnail", cookies=actor_cookies(ds, "bob")
+    )
+    assert response.status_code == 403
+    response = await ds.client.get(f"/-/files/{file_id}/thumbnail", cookies=ANONYMOUS)
     assert response.status_code == 403
 
 
@@ -206,7 +217,13 @@ async def test_thumbnail_endpoint_for_image(datasette_browse_allowed, upload_dir
     response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
     assert response.status_code == 200
     assert response.headers["content-type"] in ("image/jpeg", "image/png")
-    assert "cache-control" not in response.headers
+    # Never served stale: either revalidated so the access check re-runs,
+    # or (Datasette 1.0a42+, which decides this for signed-in requests)
+    # not stored at all
+    assert response.headers["cache-control"] in (
+        "private, no-cache",
+        "private, no-store",
+    )
     thumb = Image.open(io.BytesIO(response.content))
     assert thumb.width <= 200
     assert thumb.height <= 200
