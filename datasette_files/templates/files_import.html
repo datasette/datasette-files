@@ -5,6 +5,7 @@
 {% block content %}
 <h1>Import {{ file.filename }}</h1>
 
+{% if databases %}
 <h2>Import options</h2>
 
 <form method="post" action="{{ urls.path('/-/files/import/' ~ file.id) }}">
@@ -26,6 +27,9 @@
     {% endif %}
     <p><button type="submit">Import</button></p>
 </form>
+{% else %}
+<p>No databases are available for import. You can still preview this file.</p>
+{% endif %}
 
 <h2>Preview</h2>
 
@@ -51,6 +55,6 @@
 </div>
 
 {% if has_more_rows %}
-<p><em>Showing first {{ preview_rows|length }} of {{ file.size }} bytes...</em></p>
+<p><em>Showing the first {{ preview_rows|length }} rows.</em></p>
 {% endif %}
 {% endblock %}

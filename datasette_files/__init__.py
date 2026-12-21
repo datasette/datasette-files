@@ -1465,17 +1465,27 @@ async def import_file_view(request, datasette):
         filename = row["filename"]
         default_table_name = filename.rsplit(".", 1)[0] if "." in filename else filename
 
-        # Get writable databases
-        databases = [
-            db_name
-            for db_name in datasette.databases
-            if db_name != "_internal" and not datasette.get_database(db_name).is_memory
-        ]
-        if not databases:
-            # Fallback to memory databases if no file-based DBs
-            databases = [
-                db_name for db_name in datasette.databases if db_name != "_internal"
-            ]
+        # Filter before choosing a default, including the single hidden input.
+        allowed = await datasette.allowed_resources_sql(
+            action="view-database", actor=request.actor
+        )
+        visible = {
+            record["parent"]
+            for record in (
+                await datasette.get_internal_database().execute(
+                    allowed.sql, allowed.params
+                )
+            ).rows
+        }
+        databases = []
+        memory_databases = []
+        for name, db in datasette.databases.items():
+            if name not in visible or name == "_internal":
+                continue
+            if db.is_memory:
+                memory_databases.append(name)
+            elif db.is_mutable:
+                databases.append(name)
 
         return Response.html(
             await datasette.render_template(
@@ -1486,7 +1496,7 @@ async def import_file_view(request, datasette):
                     "preview_rows": preview_rows,
                     "has_more_rows": has_more_rows,
                     "default_table_name": default_table_name,
-                    "databases": databases,
+                    "databases": databases or memory_databases,
                 },
                 request=request,
             )
@@ -1502,20 +1512,25 @@ async def import_file_view(request, datasette):
     if not database_name:
         return Response.json({"error": "database_name is required"}, status=400)
 
-    # Verify target database exists
-    try:
-        target_db = datasette.get_database(database_name)
-    except KeyError:
+    from datasette.resources import DatabaseResource, TableResource
+
+    resource = DatabaseResource(database=database_name)
+    if (
+        database_name == "_internal"
+        or database_name not in datasette.databases
+        or not await datasette.allowed(
+            action="view-database", resource=resource, actor=request.actor
+        )
+    ):
         return Response.json(
             {"error": f"Database not found: {database_name}"}, status=400
         )
+    target_db = datasette.get_database(database_name)
 
     # Check create-table permission
-    from datasette.resources import DatabaseResource
-
     if not await datasette.allowed(
         action="create-table",
-        resource=DatabaseResource(database=database_name),
+        resource=resource,
         actor=request.actor,
     ):
         return Response.json({"error": "Permission denied: create-table"}, status=403)
@@ -1523,10 +1538,17 @@ async def import_file_view(request, datasette):
     # Check insert-row permission
     if not await datasette.allowed(
         action="insert-row",
-        resource=DatabaseResource(database=database_name),
+        resource=resource,
         actor=request.actor,
     ):
         return Response.json({"error": "Permission denied: insert-row"}, status=403)
+
+    if not await datasette.allowed(
+        action="view-table",
+        resource=TableResource(database_name, table_name),
+        actor=request.actor,
+    ):
+        return Response.json({"error": "Permission denied: view-table"}, status=403)
 
     # Check table does not already exist
     table_names = await target_db.table_names()
@@ -1591,11 +1613,29 @@ async def import_progress_view(request, datasette):
     if job_row is None:
         raise NotFound(f"Import job not found: {import_id}")
 
+    from datasette.resources import DatabaseResource, TableResource
+
     job = dict(job_row)
+    database_name, table_name = job["database_name"], job["table_name"]
+    if (
+        database_name == "_internal"
+        or database_name not in datasette.databases
+        or not await datasette.allowed(
+            action="view-database",
+            resource=DatabaseResource(database_name),
+            actor=request.actor,
+        )
+        or not await datasette.allowed(
+            action="view-table",
+            resource=TableResource(database_name, table_name),
+            actor=request.actor,
+        )
+    ):
+        raise Forbidden("Permission denied viewing import progress")
 
     is_json = request.path.endswith(".json")
     if is_json:
-        table_url = f"/{job['database_name']}/{job['table_name']}"
+        table_url = datasette.urls.table(database_name, table_name)
         return Response.json(
             {
                 "id": job["id"],

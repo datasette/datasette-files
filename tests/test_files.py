@@ -1943,6 +1943,86 @@ async def test_import_preview_get(upload_dir):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("has_public_db", [False, True])
+async def test_import_preview_filters_database_names(tmp_path, upload_dir, has_public_db):
+    names = ["restricted"] + (["public"] if has_public_db else [])
+    paths = [str(tmp_path / f"{name}.db") for name in names]
+    for path in paths:
+        _create_sqlite_database(path)
+    ds = _make_datasette(
+        upload_dir,
+        databases=paths,
+        permissions={
+            "files-browse": True,
+            "files-upload": True,
+            "create-table": True,
+            "insert-row": True,
+        },
+    )
+    ds.config["databases"] = {
+        "restricted": {"permissions": {"view-database": {"id": "alice"}}}
+    }
+    result = await _upload_file(
+        ds, filename="birds.csv", content=b"name,count\nHeron,2\n", content_type="text/csv"
+    )
+    url = f"/-/files/import/{result['file_id']}"
+    preview = await ds.client.get(url)
+    assert preview.status_code == 200
+    assert "Heron" in preview.text
+    assert "restricted" not in preview.text
+    if has_public_db:
+        assert 'name="database_name" value="public"' in preview.text
+    else:
+        assert 'name="database_name"' not in preview.text
+        assert 'name="table_name"' not in preview.text
+        assert "No databases are available for import" in preview.text
+
+    alice = {"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")}
+    assert 'value="restricted"' in (await ds.client.get(url, cookies=alice)).text
+    denied = await ds.client.post(
+        url, data={"database_name": "restricted", "table_name": "sightings"}
+    )
+    assert denied.status_code == 400
+    assert not (
+        await ds.get_internal_database().execute("SELECT * FROM _datasette_files_imports")
+    ).rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", ["database", "table"])
+async def test_import_progress_checks_target_visibility(tmp_path, upload_dir, hidden):
+    path = str(tmp_path / "archive.db")
+    _create_sqlite_database(path)
+    ds = _make_datasette(
+        upload_dir,
+        databases=[path],
+        permissions={"files-browse": True, "files-upload": True},
+    )
+    rules = {"permissions": {"view-" + hidden: {"id": "alice"}}}
+    ds.config["databases"] = {
+        "archive": rules if hidden == "database" else {"tables": {"sightings": rules}}
+    }
+    result = await _upload_file(ds, filename="birds.csv", content=b"name\nHeron\n")
+    file_id = result["file_id"]
+    job = await ds.get_internal_database().execute_write(
+        """INSERT INTO _datasette_files_imports
+           (file_id, import_type, database_name, table_name, status, error)
+           VALUES (?, 'csv', 'archive', 'sightings', 'error', 'private details')""",
+        [file_id],
+    )
+    alice = {"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")}
+    for suffix in ("", ".json"):
+        url = f"/-/files/import/{file_id}/{job.lastrowid}{suffix}"
+        allowed = await ds.client.get(url, cookies=alice)
+        assert allowed.status_code == 200
+        assert "sightings" in allowed.text
+        denied = await ds.client.get(url)
+        assert denied.status_code == 403
+        for value in ("archive", "sightings", "private details"):
+            assert value not in denied.text
+
+
+@pytest.mark.asyncio
 async def test_import_preview_get_404_for_missing_file(upload_dir):
     """GET /-/files/import/{bad_id} returns 404."""
     ds = _make_datasette(
