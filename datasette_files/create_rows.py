@@ -10,6 +10,7 @@ from datasette import permissions
 from .library import FILE_ID_RE, _visible_files, json_body, post_only
 from .metadata import extract_metadata, metadata_fields
 from .row_destinations import destinations, write_rows
+from .row_mappings import remember_mappings, saved_pairs
 
 MAX_FILES = 10_000
 PREVIEW_SIZE = 5
@@ -55,49 +56,18 @@ async def _fields(ds):
     return fields
 
 
-async def _remember(ds, actor, target, mappings):
-    actor_id = (actor or {}).get("id")
-    if actor_id in (None, ""):
-        return
-    # Store just the correspondence. A constant can include private information
-    # and permission to run an external extractor applies only to this import.
-    pairs = [{"key": m["key"], "column": m["column"]} for m in mappings]
-    await ds.get_internal_database().execute_write(
-        """INSERT INTO datasette_files_row_mappings
-            (actor_id, database_name, table_name, mappings) VALUES (?, ?, ?, ?)
-            ON CONFLICT(actor_id, database_name, table_name) DO UPDATE
-            SET mappings = excluded.mappings""",
-        [str(actor_id), target["database"], target["table"], json.dumps(pairs)],
-    )
-
-
 async def _suggestions(ds, actor, fields):
     choices = await destinations(ds, actor)
-    actor_id = (actor or {}).get("id")
-    saved = {}
-    if actor_id not in (None, ""):
-        results = await ds.get_internal_database().execute(
-            """SELECT database_name, table_name, mappings
-            FROM datasette_files_row_mappings WHERE actor_id = ?""",
-            [str(actor_id)],
-        )
-        saved = {(db, table): data for db, table, data in results.rows}
+    results = await ds.get_internal_database().execute(
+        "SELECT database_name, table_name, mappings FROM datasette_files_row_mappings"
+    )
+    saved = {(db, table): data for db, table, data in results.rows}
     for db in choices:
         for table in db["tables"]:
             columns = {c["name"]: c for c in table["columns"]}
             previous = saved.get((db["name"], table["name"]))
             if previous:
-                # Never silently recreate an old column or remap a file as text.
-                pairs = []
-                for pair in json.loads(previous):
-                    key = pair["key"]
-                    column = columns.get(pair["column"])
-                    if (
-                        column
-                        and column["file"] == (key == "file_id")
-                        and (key == "constant" or key in fields)
-                    ):
-                        pairs.append(pair)
+                pairs = saved_pairs(previous, columns, fields)
                 table.update(mapping_source="saved", mappings=pairs)
                 continue
 
@@ -325,7 +295,7 @@ async def _handle(ds, actor, operation, body):
         warnings.append(result.pop("warning"))
     if not preview and result["inserted"]:
         try:
-            await _remember(ds, actor, target, mappings)
+            await remember_mappings(ds, target, mappings)
         except sqlite3.Error:
             # The destination database has already committed.
             warnings.append("Rows saved, but these mappings could not be remembered.")

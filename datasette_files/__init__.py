@@ -56,6 +56,7 @@ from .library import (
 )
 from .metadata import ensure_metadata_schema
 from .references import file_references
+from .row_mappings import ensure_row_mappings
 from .storage import SQLiteStorage, configure_sources
 from .uploads import (
     create_file as create_file,
@@ -390,14 +391,6 @@ CREATE TABLE IF NOT EXISTS datasette_files (
     UNIQUE(source_id, path)
 );
 
-CREATE TABLE IF NOT EXISTS datasette_files_row_mappings (
-    actor_id TEXT NOT NULL,
-    database_name TEXT NOT NULL,
-    table_name TEXT NOT NULL,
-    mappings TEXT NOT NULL,
-    PRIMARY KEY (actor_id, database_name, table_name)
-);
-
 CREATE TABLE IF NOT EXISTS _datasette_files_imports (
     id INTEGER PRIMARY KEY,
     file_id TEXT NOT NULL,
@@ -498,6 +491,7 @@ def startup(datasette):
         await db.execute_write_script(CREATE_SQL)
 
         # Migrate pre-existing databases
+        await db.execute_write_fn(ensure_row_mappings)
         await _ensure_column(db, "datasette_files", "search_text", "TEXT DEFAULT ''")
         await _ensure_column(db, "datasette_files", "batch_id", "TEXT")
         await db.execute_write(

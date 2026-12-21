@@ -65,7 +65,8 @@ async def test_suggest_builtin_names_for_existing_tables(ds, calls):
 
 async def test_new_table_remembers_columns_without_constants_or_consent(ds, calls):
     first = await upload(ds)
-    second = await upload(ds, "other.txt", b"other")
+    second = await upload(ds, "other.txt", b"other", actor=BOB)
+    ds.config["permissions"]["insert-row"] = {"id": ["alice", "bob"]}
     mappings = [
         dict(PHOTO, column="attachment"),
         dict(FILENAME, column="original name"),
@@ -77,7 +78,7 @@ async def test_new_table_remembers_columns_without_constants_or_consent(ds, call
         ds, "create", target=NEW, ids=[first.id], mappings=mappings, external=True
     )
     assert len(calls) == 1
-    choices = await tables(ds, second)
+    choices = await tables(ds, second, BOB)
     table = choices["birds", NEW["table"]]
     pairs = [{"key": m["key"], "column": m["column"]} for m in mappings]
     check(table, "saved", pairs)
@@ -92,6 +93,7 @@ async def test_new_table_remembers_columns_without_constants_or_consent(ds, call
     await api(
         ds,
         "create",
+        BOB,
         status=403,
         target=dict(NEW, new=False),
         ids=[second.id],
@@ -100,8 +102,7 @@ async def test_new_table_remembers_columns_without_constants_or_consent(ds, call
     assert len(calls) == 1
 
 
-async def test_history_is_scoped_to_actor_database_and_table(ds):
-    ds.config["permissions"]["insert-row"] = {"id": ["alice", "bob"]}
+async def test_history_is_shared_by_writers_and_scoped_to_database_and_table(ds):
     other = ds.add_memory_database("archive")
     await other.execute_write("create table observations (photo text, filename text)")
     await ds.set_column_type("archive", "observations", "photo", "file")
@@ -114,15 +115,23 @@ async def test_history_is_scoped_to_actor_database_and_table(ds):
     check(alice["birds", "observations"], "saved", mappings)
     check(alice["birds", NEW["table"]], "saved", [PHOTO])
     check(alice["archive", "observations"], "suggested", [PHOTO, FILENAME])
+    assert not await tables(ds, b, BOB)
+    # Bob can use existing columns without the ability to create or alter tables.
+    ds.config["permissions"]["insert-row"] = {"id": ["alice", "bob"]}
     bob = await tables(ds, b, BOB)
-    check(bob["birds", "observations"], "suggested", [PHOTO, FILENAME])
+    check(bob["birds", "observations"], "saved", mappings)
+    check(bob["birds", NEW["table"]], "saved", [PHOTO])
+    check(bob["archive", "observations"], "suggested", [PHOTO, FILENAME])
     await api(
         ds, "create", BOB, ids=[b.id], target=EXISTING, mappings=[PHOTO, FILENAME]
     )
     check(
         (await tables(ds, b, BOB))["birds", "observations"], "saved", [PHOTO, FILENAME]
     )
-    check((await tables(ds, a))["birds", "observations"], "saved", mappings)
+    alice = await tables(ds, a)
+    check(alice["birds", "observations"], "saved", [PHOTO, FILENAME])
+    check(alice["birds", NEW["table"]], "saved", [PHOTO])
+    check(alice["archive", "observations"], "suggested", [PHOTO, FILENAME])
 
 
 async def test_only_successful_inserts_replace_previous_mapping(ds):
