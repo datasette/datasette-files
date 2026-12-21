@@ -136,6 +136,11 @@ def _exif_data(content):
 
 
 async def _exif(file_bytes, **kwargs):
+    if sys.platform == "emscripten":
+        # Datasette Lite already runs in a web worker and cannot spawn processes.
+        await asyncio.sleep(0)
+        return _exif_data(file_bytes)
+
     # The subprocess can be killed on timeout even when a codec is in native code.
     process = await asyncio.create_subprocess_exec(
         sys.executable,

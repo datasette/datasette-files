@@ -73,6 +73,8 @@ This setting authorizes sending matching uploads to the configured service, whic
 
 ## Limits and caching
 
-Each Datasette instance processes one file at a time for metadata. Files reads at most 16 MiB per source file using a storage backend with bounded reads. Each extractor has a 30-second timeout and a 64 KiB limit on its serialized result. The EXIF reader runs in a separate process and omits the JSON field if the object would exceed 32 KiB. Failures return warnings and can be retried.
+Each Datasette instance processes one file at a time for metadata. Files reads at most 16 MiB per source file using a storage backend with bounded reads. Each extractor has a 30-second timeout and a 64 KiB limit on its serialized result. The EXIF reader omits the JSON field if the object would exceed 32 KiB. Failures return warnings and can be retried.
+
+On a server, Files runs EXIF extraction and thumbnail generation in separate processes that it can stop on timeout. Datasette Lite runs both directly in its browser worker because Pyodide cannot start subprocesses. The same file size and thumbnail pixel limits apply, but a timeout cannot interrupt Pillow while it processes an image in Lite.
 
 The internal database caches successful results by file ID, content hash, extractor name and version. Bump `version` whenever fields, search settings, model or extraction logic change. Startup discards outdated results and indexed text for removed or upgraded extractors. Deleting a file clears its cache. Moving a file between folders does not repeat extraction.
