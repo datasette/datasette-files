@@ -7,6 +7,7 @@
 {% endblock %}
 
 {% block content %}
+<div class="dsf-page">
 <h1>{{ source_slug }}</h1>
 
 {% if can_upload %}
@@ -21,7 +22,7 @@
 {% include "_files_table.html" with context %}
 
 {% if total_pages > 1 %}
-<p style="margin-top: 1em;">
+<p class="dsf-pagination">
     {% if page > 1 %}
     <a href="{{ urls.path('/-/files/source/' ~ source_slug) }}?page={{ page - 1 }}">Previous</a>
     {% endif %}
@@ -34,4 +35,5 @@
 {% else %}
 <p>No files in this source.</p>
 {% endif %}
+</div>
 {% endblock %}

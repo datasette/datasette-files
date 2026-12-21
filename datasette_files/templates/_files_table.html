@@ -1,4 +1,15 @@
 {% if files %}
+{% include "_create_rows.html" %}
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'file-selection.js') }}"></script>
+<div class="dsf-selection" hidden data-total="{{ total }}"
+    data-folder="{{ folder_filter|default('') }}" data-batch="{{ batch_id|default('') }}"
+    data-source="{{ source_filter|default('') }}" data-query="{{ q|default('') }}">
+    <label><input type="checkbox" data-page> <span>Select page</span></label>
+    <button type="button" data-all hidden>Select all {{ total }} files</button>
+    <button type="button" data-clear hidden>Clear</button>
+    <span role="status"></span>
+    <button type="button" class="dsf-button" data-create disabled>Create rows…</button>
+</div>
 <div class="dsf-table-wrap">
 <table class="files-listing">
     <thead>
@@ -14,7 +25,8 @@
     <tbody>
         {% for file in files %}
         <tr>
-            <td>
+            <td class="dsf-name">
+                <input type="checkbox" hidden data-file-id="{{ file.id }}" aria-label="Select {{ file.filename }}">
                 <a href="{{ urls.path('/-/files/' ~ file.id) }}">
                     <img src="{{ urls.path('/-/files/' ~ file.id ~ '/thumbnail') }}" alt="" loading="lazy">
                     {{ file.filename }}

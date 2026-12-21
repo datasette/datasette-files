@@ -128,7 +128,35 @@
     .dsf-references a.m2m-item:is(:link, :visited) { padding-block: .32rem; }
 }
 
+.dsf-selection:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem .65rem;
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    padding: .5rem;
+    align-items: center;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: .45rem;
+    font-size: .9rem;
+}
+.dsf-selection label, .dsf-selection button { cursor: pointer; }
+.dsf-selection label { display: flex; align-items: center; gap: .5rem; }
+.dsf-selection input, .files-listing input[data-file-id] {
+    width: 1.1rem; height: 1.1rem; margin: 0; cursor: pointer; accent-color: var(--accent);
+}
+.dsf-selection button:not(.dsf-button) {
+    background: none; color: var(--accent); border: 0; font: inherit; text-decoration: underline; padding: .4rem 0;
+}
+.dsf-selection .dsf-button { margin-left: auto; background: var(--accent); color: white; border: none; }
+.dsf-selection .dsf-button:disabled { background: #596e87; cursor: default; }
+.dsf-selection [role=status] { color: var(--muted); }
 .dsf-table-wrap { overflow-x: auto; }
+.files-listing tr:has(input:checked) { background-color: var(--paper); }
+.files-listing .dsf-name:has(input:not([hidden])) { position: relative; padding-left: 2.6rem; }
+.files-listing .dsf-name input { position: absolute; top: calc(50% - .55rem); left: .55rem; }
 .files-listing { width: 100%; font-size: 0.92rem; }
 .files-listing td, .files-listing th { padding: 0.5rem; text-align: left; vertical-align: middle; border-bottom: 1px solid #d8e6f5; }
 .files-listing th { font-weight: 600; }
@@ -150,10 +178,19 @@
     }
     .files-listing td { padding: 0; border: 0; color: #516278; font-size: .84rem; }
     .files-listing td:first-child { flex-basis: 100%; font-size: 1rem; }
+    .files-listing tr:has(input:not([hidden])) { padding-left: 6.4rem; }
+    .files-listing .dsf-name:has(input:not([hidden])) { position: static; padding-left: 0; }
+    .files-listing td:has(input:not([hidden])) img { left: 2.3rem; }
     .files-listing td:first-child a { min-width: 0; }
     .files-listing td img { position: absolute; left: 0; top: calc(50% - 20px); }
     .files-listing .dsf-type, .files-listing .dsf-folder:empty { display: none; }
     .files-listing .dsf-folder { flex-basis: 100%; }
+}
+@media (max-width: 576px) {
+    .dsf-selection:not([hidden]) { gap: .25rem .55rem; }
+    .dsf-selection [role=status]:not(:empty) { order: 3; flex-basis: 100%; }
+    .dsf-selection .dsf-button { font-size: .88rem; padding: .5rem .65rem; }
+    .files-listing .dsf-name input { box-shadow: 0 0 0 .5rem transparent; }
 }
 @media (max-width: 720px) {
     .dsf-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
