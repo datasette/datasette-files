@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import sys
 import tempfile
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
@@ -39,15 +40,15 @@ class FilesState:
     default_source: str | None = None
     uploadable: list[str] = field(default_factory=list)
     warning: str | None = None
-    persistent: bool = True
+    writes_enabled: bool = True
     _locks: WeakValueDictionary = field(default_factory=WeakValueDictionary)
 
     def file_lock(self, file_id):
         # External storage deletion spans an await outside the catalog transaction.
         return self._locks.setdefault(file_id, asyncio.Lock())
 
-    def require_persistence(self):
-        if not self.persistent:
+    def require_writable(self):
+        if not self.writes_enabled:
             raise Forbidden(PERSISTENCE_REQUIRED)
 
 
@@ -270,11 +271,12 @@ def _register_sources(conn, definitions):
 
 async def configure_sources(datasette, config, storage_types):
     db = datasette.get_internal_database()
-    # Even external storage needs a durable catalog. Leave the other Datasette
-    # features running, but don't open any backends or create directories.
-    if db.is_temp_disk or db.is_memory or str(db.path) in ("", ":memory:"):
+    # Servers need a durable catalog even with external storage. Datasette Lite
+    # deliberately keeps the entire demo in a temporary browser filesystem.
+    temporary = db.is_temp_disk or db.is_memory or str(db.path) in ("", ":memory:")
+    if temporary and sys.platform != "emscripten":
         logging.getLogger(__name__).warning(PERSISTENCE_REQUIRED)
-        state = FilesState(persistent=False, warning=PERSISTENCE_REQUIRED)
+        state = FilesState(writes_enabled=False, warning=PERSISTENCE_REQUIRED)
         datasette._files_state = state
         return state
     state = FilesState()

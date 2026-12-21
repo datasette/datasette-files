@@ -242,10 +242,10 @@ async def migrate_folders(datasette, legacy_source_ids=()):
             for slug, sid in sources.items()
             if sid in old_ids or sid in mapped_ids or slug in named
         }
-        # No sources are registered while the internal database is temporary.
+        # No sources are registered when catalog writes are disabled.
         rules = (
             _legacy_rules(legacy, candidates)
-            if datasette._files_state.persistent
+            if datasette._files_state.writes_enabled
             else {}
         )
         for slug, sid in sources.items():
@@ -316,7 +316,7 @@ def validate_folder_name(name):
 
 
 async def create_folder(datasette, actor, name):
-    datasette._files_state.require_persistence()
+    datasette._files_state.require_writable()
     owner_id = (actor or {}).get("id")
     if owner_id in (None, "") or not await datasette.allowed(
         action="files-create-folder", actor=actor
@@ -331,7 +331,7 @@ async def create_folder(datasette, actor, name):
 
 
 async def personal_folder_id(datasette, actor):
-    if not datasette._files_state.persistent:
+    if not datasette._files_state.writes_enabled:
         return None
     actor_id = (actor or {}).get("id")
     if actor_id in (None, ""):

@@ -2,11 +2,13 @@
 
 A **folder** organizes files and controls inherited permissions. A **source** tells Datasette where to store the bytes. A folder can contain files from multiple sources, and one source can store files from many folders.
 
-**All writes require a persistent internal database.** Start Datasette with `--internal` and use the same database on every restart. The internal database stores the catalog and file references even when the file bytes live on disk or in cloud storage.
+**Server installations require a persistent internal database for writes.** Start Datasette with `--internal` and use the same database on every restart. The internal database stores the catalog and file references even when the file bytes live on disk or in cloud storage.
 
 ```bash
 datasette --internal internal.db --root
 ```
+
+Datasette Lite runs in Pyodide and uses a temporary catalog for the browser session.
 
 ## Default SQLite storage
 

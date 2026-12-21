@@ -1,4 +1,6 @@
-"""Files must not accept writes that will lose their catalog on restart."""
+"""Servers need a persistent catalog. Datasette Lite is session-only."""
+
+import sys
 
 import pytest
 from datasette import Forbidden
@@ -7,7 +9,38 @@ from datasette.app import Datasette
 from datasette_files import create_file
 from datasette_files.folders import create_folder, personal_folder_id
 from datasette_files.storage import PERSISTENCE_REQUIRED
-from test_folders_api import get, post
+from test_folders_api import PREPARE, get, post, stage
+
+
+@pytest.mark.asyncio
+async def test_pyodide_allows_session_uploads(monkeypatch, caplog):
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    actor = {"id": "root"}
+    ds = Datasette(memory=True, settings={"num_sql_threads": 0})
+    ds.root_enabled = True
+    try:
+        info = (await get(ds, "/-/files/folders.json", actor)).json()
+        assert info["warning"] is None
+        assert info["can_create"] and info["personal_folder_id"]
+        assert info["default_source"] == "internal"
+        prepared = await post(
+            ds, PREPARE, actor, filename="birds.csv", content_type="text/csv"
+        )
+        assert prepared.status_code == 200
+        upload = prepared.json()
+        assert (await stage(ds, upload, actor)).status_code == 200
+        completed = await post(
+            ds, upload["complete_url"], actor, **upload["upload_fields"]
+        )
+        assert completed.status_code == 201
+        file = completed.json()["file"]
+        assert file["folder_id"] == info["personal_folder_id"]
+        assert (
+            await get(ds, file["download_url"], actor)
+        ).content == b"name,count\nheron,12\n"
+        assert PERSISTENCE_REQUIRED not in caplog.text
+    finally:
+        ds.close()
 
 
 @pytest.mark.asyncio

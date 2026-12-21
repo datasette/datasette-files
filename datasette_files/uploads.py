@@ -145,7 +145,7 @@ async def _prepare(
     batch_key=None,
 ):
     state = ds._files_state
-    state.require_persistence()
+    state.require_writable()
     if folder_id is None:
         if legacy:
             folder_id = await legacy_folder_id(ds, source_slug)

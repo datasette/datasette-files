@@ -1240,7 +1240,7 @@ def _guard_writes(view):
     # row previews can persist metadata and update the search index.
     @wraps(view)
     async def guarded(request, datasette):
-        if request.method == "POST" and not datasette._files_state.persistent:
+        if request.method == "POST" and not datasette._files_state.writes_enabled:
             return Response.json(
                 {
                     "ok": False,

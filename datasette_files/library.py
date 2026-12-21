@@ -150,7 +150,7 @@ async def _can_choose_files(ds, actor):
 
 async def mapped_table(ds, actor, database, table):
     """Check the menu, modal and Files page against the same live permissions."""
-    if not ds._files_state.persistent:
+    if not ds._files_state.writes_enabled:
         return None
     if not isinstance(database, str) or not isinstance(table, str):
         return None
@@ -253,7 +253,7 @@ async def folder_context(ds, actor):
         "personal_folder_id": (
             personal if any(f["id"] == personal for f in folders) else None
         ),
-        "can_create": state.persistent and await can_create_folders(ds, actor),
+        "can_create": state.writes_enabled and await can_create_folders(ds, actor),
         "default_source": state.default_source,
         "upload_sources": state.uploadable,
         "warning": state.warning,

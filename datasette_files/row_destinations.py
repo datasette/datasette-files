@@ -230,7 +230,7 @@ async def write_rows(
     existing_only=False,
 ):
     if not dry_run:
-        ds._files_state.require_persistence()
+        ds._files_state.require_writable()
     db, description = await resolve_destination(ds, actor, target)
     table = target["table"]
     file_column, columns, additions = _mapping(mappings, description)

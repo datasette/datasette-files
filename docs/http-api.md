@@ -1,6 +1,6 @@
 # HTTP API
 
-**All writes require a persistent internal database.** Start Datasette with `--internal` as shown in [Storage](storage.md). Without it, write requests return `503 Service Unavailable`. See [Permissions](permissions.md) for the actions to grant and [Endpoint reference](#endpoint-reference) for a list of routes.
+**Server installations require a persistent internal database for writes.** Start Datasette with `--internal` as shown in [Storage](storage.md). Without it, write requests return `503 Service Unavailable`. See [Permissions](permissions.md) for the actions to grant and [Endpoint reference](#endpoint-reference) for a list of routes.
 
 ## Folders and moves
 

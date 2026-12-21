@@ -1,6 +1,6 @@
 # Permissions
 
-Grant `files-create-folder` to actors with an ID so they can create their own folders, including My Files. You can also allow someone to upload to a particular folder without granting them permission to create folders. All writes require a [persistent internal database](storage.md) configured with `--internal`.
+Grant `files-create-folder` to actors with an ID so they can create their own folders, including My Files. You can also allow someone to upload to a particular folder without granting them permission to create folders. Server installations require a [persistent internal database](storage.md) configured with `--internal` for writes.
 
 | Action | Scope | What it allows |
 | --- | --- | --- |
