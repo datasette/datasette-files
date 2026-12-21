@@ -53,6 +53,7 @@ from .library import (
     move_origin,
     json_body,
 )
+from .references import file_references
 from .storage import SQLiteStorage, configure_sources
 from .uploads import (
     create_file as create_file,
@@ -1250,6 +1251,7 @@ def register_routes():
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/-/delete$", file_delete),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/-/update$", file_update),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)\.json$", file_json),
+        (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/references\.json$", file_references),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/thumbnail$", file_thumbnail),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/download$", file_download),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)$", file_info),
