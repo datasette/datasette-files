@@ -53,6 +53,7 @@ from .library import (
     move_origin,
     json_body,
 )
+from .metadata import ensure_metadata_schema
 from .references import file_references
 from .storage import SQLiteStorage, configure_sources
 from .uploads import (
@@ -429,6 +430,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS datasette_files_fts USING fts5(
     filename,
     content_type,
     search_text,
+    metadata_text,
     content='datasette_files',
     content_rowid='rowid'
 );
@@ -436,20 +438,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS datasette_files_fts USING fts5(
 
 FTS_TRIGGERS_SQL = """
 CREATE TRIGGER IF NOT EXISTS datasette_files_ai AFTER INSERT ON datasette_files BEGIN
-    INSERT INTO datasette_files_fts(rowid, id, filename, content_type, search_text)
-    VALUES (new.rowid, new.id, new.filename, new.content_type, new.search_text);
+    INSERT INTO datasette_files_fts(rowid, id, filename, content_type, search_text, metadata_text)
+    VALUES (new.rowid, new.id, new.filename, new.content_type, new.search_text, new.metadata_text);
 END;
 
 CREATE TRIGGER IF NOT EXISTS datasette_files_ad AFTER DELETE ON datasette_files BEGIN
-    INSERT INTO datasette_files_fts(datasette_files_fts, rowid, id, filename, content_type, search_text)
-    VALUES ('delete', old.rowid, old.id, old.filename, old.content_type, old.search_text);
+    INSERT INTO datasette_files_fts(datasette_files_fts, rowid, id, filename, content_type, search_text, metadata_text)
+    VALUES ('delete', old.rowid, old.id, old.filename, old.content_type, old.search_text, old.metadata_text);
 END;
 
 CREATE TRIGGER IF NOT EXISTS datasette_files_au AFTER UPDATE ON datasette_files BEGIN
-    INSERT INTO datasette_files_fts(datasette_files_fts, rowid, id, filename, content_type, search_text)
-    VALUES ('delete', old.rowid, old.id, old.filename, old.content_type, old.search_text);
-    INSERT INTO datasette_files_fts(rowid, id, filename, content_type, search_text)
-    VALUES (new.rowid, new.id, new.filename, new.content_type, new.search_text);
+    INSERT INTO datasette_files_fts(datasette_files_fts, rowid, id, filename, content_type, search_text, metadata_text)
+    VALUES ('delete', old.rowid, old.id, old.filename, old.content_type, old.search_text, old.metadata_text);
+    INSERT INTO datasette_files_fts(rowid, id, filename, content_type, search_text, metadata_text)
+    VALUES (new.rowid, new.id, new.filename, new.content_type, new.search_text, new.metadata_text);
 END;
 """
 
@@ -517,6 +519,7 @@ def startup(datasette):
             ]
         await configure_sources(datasette, config, storage_types)
         await migrate_folders(datasette, legacy_source_ids=legacy_ids)
+        await ensure_metadata_schema(datasette)
 
         # Drop and recreate FTS table + triggers to ensure schema matches
         # (safe because FTS is a secondary index rebuilt from content table)
@@ -531,8 +534,8 @@ def startup(datasette):
 
         # Backfill FTS from content table
         await db.execute_write("""
-            INSERT INTO datasette_files_fts(rowid, id, filename, content_type, search_text)
-            SELECT rowid, id, filename, content_type, search_text FROM datasette_files
+            INSERT INTO datasette_files_fts(rowid, id, filename, content_type, search_text, metadata_text)
+            SELECT rowid, id, filename, content_type, search_text, metadata_text FROM datasette_files
             """)
 
         generators = []

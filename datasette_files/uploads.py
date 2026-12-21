@@ -14,6 +14,7 @@ from ulid import ULID
 from .base import FileMetadata, FileTooLarge
 from .folders import legacy_folder_id, personal_folder_id
 from .library import can_folder, error, file_record, folder_record, json_body, post_only
+from .metadata import extract_on_upload
 from .storage import DEFAULT_MAX_FILE_SIZE, SQLiteStorage
 
 _UPLOAD_TOKEN_TTL = 3600
@@ -122,6 +123,7 @@ class Upload:
             )
 
         await ds.get_internal_database().execute_write_fn(save)
+        await extract_on_upload(ds, self.file_id, actor)
         row = await file_record(ds, self.file_id)
         from . import _schedule_eager_thumbnail, _thumbnail_state
 

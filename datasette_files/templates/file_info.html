@@ -90,8 +90,12 @@
 
 {% if file.search_text %}
 <p>{{ file.search_text }}</p>
-{% else %}
+{% elif not file.metadata_text %}
 <p><em>No search text set.</em></p>
+{% endif %}
+{% if file.metadata_text %}
+<h3>From metadata</h3>
+<p style="white-space: pre-wrap">{{ file.metadata_text }}</p>
 {% endif %}
 </div>
 {% endblock %}

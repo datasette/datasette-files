@@ -16,3 +16,8 @@ def file_actions(datasette, actor, file, preview_bytes):
 @hookspec
 def register_thumbnail_generators(datasette):
     "Return a list of ThumbnailGenerator instances"
+
+
+@hookspec
+def register_files_metadata_extractors(datasette):
+    """Return a list of datasette_files.metadata.MetadataExtractor instances."""
