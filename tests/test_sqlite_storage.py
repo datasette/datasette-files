@@ -14,6 +14,7 @@ from datasette_files import (
 from datasette_files.base import FileTooLarge, StorageCapabilities
 from datasette_files.filesystem import FilesystemStorage
 from datasette_files.storage import SQLiteStorage, configure_sources
+from conftest import expected_disk_path
 
 
 class ReadOnlyStorage(FilesystemStorage):
@@ -261,7 +262,8 @@ async def test_personal_upload_survives_restart_and_switch_to_disk(tmp_path):
         assert second.id != first.id
         assert second.source_slug == "disk"
         assert second.folder_id == first.folder_id
-        assert next(uploads.rglob("note.txt")).read_bytes() == b"on disk"
+        path = expected_disk_path(uploads, second.id, "note.txt")
+        assert path.read_bytes() == b"on disk"
     finally:
         await _drain_eager_thumbnails()
         ds.close()

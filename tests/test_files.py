@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 
-from conftest import _upload_file, _make_datasette, _wait_for_import
+from conftest import _upload_file, _make_datasette, _wait_for_import, expected_disk_path
 
 
 async def _bytes_stream(data: bytes):
@@ -304,12 +304,8 @@ async def test_upload_file(datasette_upload_allowed, upload_dir):
     assert data["content_type"] == "text/plain"
 
     # Verify file exists on disk
-    file_id = data["file_id"]
-    ulid_part = file_id[3:]  # strip "df-"
-    expected_path = os.path.join(upload_dir, ulid_part, "test.txt")
-    assert os.path.exists(expected_path)
-    with open(expected_path) as f:
-        assert f.read() == "Hello from test!"
+    path = expected_disk_path(upload_dir, data["file_id"], "test.txt")
+    assert path.read_text() == "Hello from test!"
 
 
 @pytest.mark.asyncio

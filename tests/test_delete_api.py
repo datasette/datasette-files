@@ -2,9 +2,8 @@
 
 import pytest
 import json
-import os
 
-from conftest import _upload_file
+from conftest import _upload_file, expected_disk_path
 
 
 @pytest.mark.asyncio
@@ -14,9 +13,8 @@ async def test_delete_file(datasette_all_permissions, upload_dir):
     file_id = data["file_id"]
 
     # Verify file exists on disk
-    ulid_part = file_id[3:]
-    disk_path = os.path.join(upload_dir, ulid_part, "test.txt")
-    assert os.path.exists(disk_path)
+    disk_path = expected_disk_path(upload_dir, file_id, "test.txt")
+    assert disk_path.exists()
 
     # Delete it
     response = await ds.client.post(
@@ -29,7 +27,7 @@ async def test_delete_file(datasette_all_permissions, upload_dir):
     assert data["ok"] is True
 
     # Verify file is gone from disk
-    assert not os.path.exists(disk_path)
+    assert not disk_path.exists()
 
     # Verify 404 on info
     response = await ds.client.get(f"/-/files/{file_id}.json")

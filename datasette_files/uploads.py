@@ -12,6 +12,7 @@ from datasette import Forbidden, NotFound, Response
 from ulid import ULID
 
 from .base import FileMetadata, FileTooLarge
+from .filesystem import FilesystemStorage
 from .folders import legacy_folder_id, personal_folder_id
 from .library import can_folder, error, file_record, folder_record, json_body, post_only
 from .metadata import extract_on_upload
@@ -27,30 +28,33 @@ def _sanitize_filename(filename):
     filename = filename.replace("/", "_").replace("\\", "_")
     # Remove null bytes
     filename = filename.replace("\x00", "")
-    filename = filename or "unnamed"
+    return _truncate_filename(filename or "unnamed", _MAX_FILENAME_BYTES)
 
-    if len(filename.encode("utf-8")) <= _MAX_FILENAME_BYTES:
+
+def _truncate_filename(filename, max_bytes):
+    """Keep the extension when it fits and never split a UTF-8 character."""
+    encoded = filename.encode("utf-8")
+    if len(encoded) <= max_bytes:
         return filename
 
     stem, dot, ext = filename.rpartition(".")
     if dot and stem:
-        ext = ext.encode("utf-8")[: _MAX_FILENAME_BYTES - 1].decode(
-            "utf-8", errors="ignore"
-        )
-        stem_budget = _MAX_FILENAME_BYTES - len(ext.encode("utf-8")) - 1
+        stem_budget = max_bytes - len(ext.encode("utf-8")) - 1
         if stem_budget > 0:
             stem = stem.encode("utf-8")[:stem_budget].decode("utf-8", errors="ignore")
-            filename = f"{stem}.{ext}"
-        else:
-            filename = filename.encode("utf-8")[:_MAX_FILENAME_BYTES].decode(
-                "utf-8", errors="ignore"
-            )
-    else:
-        filename = filename.encode("utf-8")[:_MAX_FILENAME_BYTES].decode(
-            "utf-8", errors="ignore"
-        )
+            return f"{stem}.{ext}"
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
-    return filename or "unnamed"
+
+def _storage_path(storage, file_id, filename):
+    ulid = file_id.removeprefix("df-")
+    if isinstance(storage, FilesystemStorage):
+        # Hash the ID so uploads made close together spread across directories.
+        directory = hashlib.sha256(file_id.encode()).hexdigest()[:2]
+        prefix = f"{ulid}-"
+        name = _truncate_filename(filename, _MAX_FILENAME_BYTES - len(prefix))
+        return f"{directory}/{prefix}{name}"
+    return f"{ulid}/{filename}"
 
 
 @dataclass
@@ -59,6 +63,7 @@ class Upload:
     folder_id: str
     file_id: str
     filename: str
+    path: str
     content_type: str
     actor_id: str | None
     legacy: bool
@@ -68,10 +73,6 @@ class Upload:
     staged: BinaryIO | None = None
     busy: bool = False
     timer: asyncio.TimerHandle | None = None
-
-    @property
-    def path(self):
-        return f"{self.file_id[3:]}/{self.filename}"
 
     def close(self):
         if self.timer:
@@ -179,9 +180,8 @@ async def _prepare(
         ord(c) < 32 or ord(c) > 126 for c in content_type
     ):
         raise ValueError("Invalid content type")
-    maximum = (
-        state.sources[source_slug].capabilities.max_file_size or DEFAULT_MAX_FILE_SIZE
-    )
+    storage = state.sources[source_slug]
+    maximum = storage.capabilities.max_file_size or DEFAULT_MAX_FILE_SIZE
     if size is not None:
         if type(size) is not int or size < 0:
             raise ValueError("Invalid file size")
@@ -196,11 +196,14 @@ async def _prepare(
             raise ValueError("Expected a 32-character hexadecimal batch key")
         # A link to a batch should not let another uploader append files to it.
         batch_id = hashlib.sha256(f"{actor_id}:{batch_key}".encode()).hexdigest()[:32]
+    file_id = "df-" + str(ULID()).lower()
+    filename = _sanitize_filename(filename)
     return Upload(
         source_slug,
         folder_id,
-        "df-" + str(ULID()).lower(),
-        _sanitize_filename(filename),
+        file_id,
+        filename,
+        _storage_path(storage, file_id, filename),
         content_type or "application/octet-stream",
         actor_id if actor_id != "" else None,
         mapped,

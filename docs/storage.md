@@ -67,6 +67,16 @@ Set the source's `storage` option to `sqlite` to store file bytes in the interna
 
 The built-in `FilesystemStorage` stores files on the local filesystem. It supports upload, delete, and listing but does not support signed URLs — file downloads are proxied through Datasette.
 
+Files distributes uploads across up to 256 directories named `00` through `ff`, created as needed. The directory name is the first two hex digits of the SHA-256 hash of the file ID, including its `df-` prefix. The filename starts with the ULID so two uploads with the same name can share a directory.
+
+For example, uploading `IMG_0727.jpeg` with the ID `df-01mab542whm252593e4stj63bf` stores the file at this path under `root`.
+
+```text
+93/01mab542whm252593e4stj63bf-IMG_0727.jpeg
+```
+
+Files shortens long names on disk to fit the 255-byte filename limit, keeping the extension when possible. The catalog and downloads keep the original sanitized name. Moving a file between folders leaves its disk path unchanged.
+
 ### Filesystem configuration
 
 | Key | Required | Description |

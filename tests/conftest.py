@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -23,6 +24,11 @@ def upload_dir(tmp_path):
     d = tmp_path / "uploads"
     d.mkdir()
     return str(d)
+
+
+def expected_disk_path(upload_dir, file_id, filename):
+    bucket = hashlib.sha256(file_id.encode()).hexdigest()[:2]
+    return Path(upload_dir) / bucket / f"{file_id.removeprefix('df-')}-{filename}"
 
 
 def _make_datasette(
