@@ -150,6 +150,8 @@ async def _can_choose_files(ds, actor):
 
 async def mapped_table(ds, actor, database, table):
     """Check the menu, modal and Files page against the same live permissions."""
+    if not ds._files_state.persistent:
+        return None
     if not isinstance(database, str) or not isinstance(table, str):
         return None
     saved = (
@@ -251,7 +253,7 @@ async def folder_context(ds, actor):
         "personal_folder_id": (
             personal if any(f["id"] == personal for f in folders) else None
         ),
-        "can_create": await can_create_folders(ds, actor),
+        "can_create": state.persistent and await can_create_folders(ds, actor),
         "default_source": state.default_source,
         "upload_sources": state.uploadable,
         "warning": state.warning,
@@ -524,7 +526,11 @@ async def files_index(request, datasette):
         folder_id=selected,
         offset=(page - 1) * PAGE_SIZE,
     )
-    if not data["folders"] and not total and not data["can_create"]:
+    if (
+        not data["folders"]
+        and not total
+        and not await can_create_folders(datasette, request.actor)
+    ):
         raise Forbidden("Permission denied: files-view-folder")
     sources = [
         {"slug": f["legacy_slug"], "file_count": f["file_count"]}

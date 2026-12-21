@@ -20,6 +20,7 @@
         </form>
     </div>
     {% include "_row_target.html" %}
+    {% if warning %}<p class="message-warning">{{ warning }}</p>{% endif %}
     <div class="dsf-layout">
         <aside>
             <nav aria-label="File folders" class="dsf-folders">
@@ -51,10 +52,7 @@
             {% set may_upload = selected_folder.can_upload if selected_folder else folders|selectattr('can_upload')|list %}
             {% if may_upload %}
                 {% if upload_sources %}
-                {% if warning %}<p class="message-warning">{{ warning }}</p>{% endif %}
                 <datasette-file-upload{% if selected_folder %} folder-id="{{ selected_folder.id }}"{% endif %}{% if warning %} warning-shown{% endif %}{% if row_target %} data-row-search="{{ urls.path('/-/files/search') }}?{{ row_target.query }}"{% endif %}></datasette-file-upload>
-                {% else %}
-                <p class="message-warning">Uploads are disabled because there is no writable storage source.</p>
                 {% endif %}
             {% endif %}
 

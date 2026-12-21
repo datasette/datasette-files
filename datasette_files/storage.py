@@ -10,8 +10,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from weakref import WeakValueDictionary
 
+from datasette import Forbidden
+
 from .base import FileMetadata, FileTooLarge, Storage, StorageCapabilities
 
+PERSISTENCE_REQUIRED = (
+    "File uploads and other changes are disabled. Restart Datasette with "
+    "--internal internal.db to keep your file catalog between restarts."
+)
 DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024
 _CHUNK_SIZE = 64 * 1024
 _CREATE_BLOBS = """
@@ -33,11 +39,16 @@ class FilesState:
     default_source: str | None = None
     uploadable: list[str] = field(default_factory=list)
     warning: str | None = None
+    persistent: bool = True
     _locks: WeakValueDictionary = field(default_factory=WeakValueDictionary)
 
     def file_lock(self, file_id):
         # External storage deletion spans an await outside the catalog transaction.
         return self._locks.setdefault(file_id, asyncio.Lock())
+
+    def require_persistence(self):
+        if not self.persistent:
+            raise Forbidden(PERSISTENCE_REQUIRED)
 
 
 class SQLiteStorage(Storage):
@@ -259,6 +270,13 @@ def _register_sources(conn, definitions):
 
 async def configure_sources(datasette, config, storage_types):
     db = datasette.get_internal_database()
+    # Even external storage needs a durable catalog. Leave the other Datasette
+    # features running, but don't open any backends or create directories.
+    if db.is_temp_disk or db.is_memory or str(db.path) in ("", ":memory:"):
+        logging.getLogger(__name__).warning(PERSISTENCE_REQUIRED)
+        state = FilesState(persistent=False, warning=PERSISTENCE_REQUIRED)
+        datasette._files_state = state
+        return state
     state = FilesState()
     definitions = config.get("sources") or {}
     for slug, definition in definitions.items():
@@ -304,20 +322,8 @@ async def configure_sources(datasette, config, storage_types):
 
     await db.execute_write_fn(register)
 
-    warnings = []
     if not state.uploadable:
-        warnings.append("No writable file source is configured. Uploads are disabled.")
-    if db.is_temp_disk or db.is_memory:
-        if all(isinstance(s, SQLiteStorage) for s in state.sources.values()):
-            warnings.append(
-                "Uploads will disappear when Datasette stops. Restart with --internal internal.db to keep them."
-            )
-        else:
-            warnings.append(
-                "The file catalog and references will disappear when Datasette stops, even if stored bytes survive. Restart with --internal internal.db to keep them."
-            )
-    if warnings:
-        state.warning = " ".join(warnings)
+        state.warning = "No writable file source is configured. Uploads are disabled."
         logging.getLogger(__name__).warning(state.warning)
     datasette._files_state = state
     return state

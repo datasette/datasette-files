@@ -896,6 +896,7 @@ async def test_files_index_multi_source(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1063,6 +1064,7 @@ async def test_search_multi_source_permission(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1119,6 +1121,7 @@ async def test_search_multi_source_fts_filtered(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1167,6 +1170,7 @@ async def test_search_actor_specific_permission(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1227,6 +1231,7 @@ async def test_file_info_actor_permission(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1444,6 +1449,7 @@ async def test_table_page_only_renders_file_typed_columns(tmp_path):
 
     ds = Datasette(
         [str(tmp_path / "test.db")],
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -2119,6 +2125,7 @@ async def test_import_permission_checks(
 
     ds = Datasette(
         [db_path],
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {

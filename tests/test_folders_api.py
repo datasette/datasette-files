@@ -221,7 +221,7 @@ async def test_visibility_across_requests(ds):
     assert (await get_file_for_actor(ds, actor=BOB, file_id=file.id)).folder_id is None
 
 
-async def test_upload_rechecks_destination_and_actor(ds):
+async def test_upload_rechecks_destination_and_actor(ds, tmp_path):
     assert (await post(ds, PREPARE, None, filename="file")).status_code == 403
     with pytest.raises(Forbidden):
         await create_file(ds, actor=None, filename="file", stream=chunks(b""))
@@ -239,7 +239,7 @@ async def test_upload_rechecks_destination_and_actor(ds):
     state = ds._files_state
     token = prepared["upload_token"]
     handle = state.tokens[token].staged
-    other = Datasette(memory=True)
+    other = Datasette(memory=True, internal=str(tmp_path / "other.db"))
     try:
         assert (
             await post(other, prepared["complete_url"], BOB, upload_token=token)
@@ -326,7 +326,7 @@ async def test_legacy_grant_cannot_select_another_source(tmp_path):
             "files-browse": {"photos": ALICE},
         },
     }
-    ds = Datasette(memory=True, config=config)
+    ds = Datasette(memory=True, internal=str(tmp_path / "internal.db"), config=config)
     try:
         (folder,) = (await get(ds, "/-/files/folders.json")).json()["folders"]
         body = {"filename": "notes.txt", "folder_id": folder["id"]}

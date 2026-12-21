@@ -15,6 +15,7 @@ async def reference_table(tmp_path):
     path.touch()
     ds = Datasette(
         files=[str(path)],
+        internal=str(tmp_path / "internal.db"),
         config={"plugins": {"datasette-files": {"thumbnail_eager": False}}},
     )
     ds.root_enabled = True

@@ -5,38 +5,26 @@ plugin settings, the user who uploaded a file gains edit/delete permission on
 that specific file — even without a blanket files-edit/files-delete grant.
 """
 
+import json
 from collections import namedtuple
 
-from datasette.app import Datasette
-import json
 import pytest
 
-from conftest import _upload_file
+from conftest import _make_datasette, _upload_file
 
 
 def _make_owner_datasette(upload_dir, owners_can_edit=False, owners_can_delete=False):
     """Create a Datasette with browse+upload for everyone, and owner permissions configured."""
-    sources = {
-        "test-uploads": {
-            "storage": "filesystem",
-            "config": {"root": upload_dir},
-        }
-    }
-    plugin_config = {"sources": sources}
+    plugin_config = {}
     if owners_can_edit:
         plugin_config["owners_can_edit"] = True
     if owners_can_delete:
         plugin_config["owners_can_delete"] = True
 
-    return Datasette(
-        memory=True,
-        config={
-            "plugins": {"datasette-files": plugin_config},
-            "permissions": {
-                "files-browse": True,
-                "files-upload": True,
-            },
-        },
+    return _make_datasette(
+        upload_dir,
+        permissions={"files-browse": True, "files-upload": True},
+        plugin_options=plugin_config,
     )
 
 

@@ -35,6 +35,7 @@ async def library(tmp_path):
     conn.close()
     ds = Datasette(
         [str(path)],
+        internal=str(tmp_path / "internal.db"),
         config={
             "permissions": {
                 "files-create-folder": {"id": ["alice", "bob"]},

@@ -22,9 +22,10 @@ EVE = {"id": "eve"}
 
 
 @pytest.fixture
-def files():
+def files(tmp_path):
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "permissions": {"files-create-folder": {"id": ["alice", "bob"]}},
             "plugins": {"datasette-files": {}},

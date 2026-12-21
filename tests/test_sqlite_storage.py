@@ -25,11 +25,13 @@ class ReadOnlyStorage(FilesystemStorage):
 
 
 @pytest.fixture
-def instances():
+def instances(tmp_path):
     opened = []
 
     async def start(config=None, internal=None):
-        ds = Datasette(memory=True, internal=str(internal) if internal else None)
+        if internal is None:
+            internal = tmp_path / f"internal-{len(opened)}.db"
+        ds = Datasette(memory=True, internal=str(internal))
         opened.append(ds)
         db = ds.get_internal_database()
         await db.execute_write_script(CREATE_SQL)
@@ -58,13 +60,12 @@ def root_instance(**kwargs):
 
 
 @pytest.mark.asyncio
-async def test_default_storage_private_to_each_instance(instances, caplog):
+async def test_default_storage_private_to_each_instance(instances):
     a = (await instances())._files_state
     b = (await instances())._files_state
     assert a.default_source == "internal"
     assert a.uploadable == ["internal"]
-    assert "--internal internal.db" in a.warning
-    assert a.warning in caplog.text
+    assert a.warning is None and b.warning is None
     a.tokens["abc"] = object()
     assert not b.tokens
     for state, data in ((a, b"one"), (b, b"two")):
@@ -214,12 +215,12 @@ async def test_slug_collision_preserves_existing_source(instances, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_multiple_and_read_only_sources(instances, tmp_path):
+async def test_multiple_and_read_only_sources(instances, tmp_path, caplog):
     sources = {"reader": {"storage": "read-only"}}
     state = (await instances({"sources": sources}))._files_state
     assert state.default_source is None and not state.uploadable
     assert "Uploads are disabled" in state.warning
-    assert "catalog" in state.warning
+    assert state.warning in caplog.text
     sources["disk"] = filesystem(tmp_path / "disk")
     assert (await instances({"sources": sources}))._files_state.default_source == "disk"
     sources["other"] = filesystem(tmp_path / "other")
@@ -280,8 +281,8 @@ async def test_personal_upload_survives_restart_and_switch_to_disk(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_catalog_rejection_leaves_no_blob():
-    ds = root_instance()
+async def test_catalog_rejection_leaves_no_blob(tmp_path):
+    ds = root_instance(internal=str(tmp_path / "internal.db"))
     try:
         await ds.invoke_startup()
         db = ds.get_internal_database()

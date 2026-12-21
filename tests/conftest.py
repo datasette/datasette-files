@@ -1,8 +1,11 @@
-from datasette.app import Datasette
 import asyncio
 import json
+from pathlib import Path
+from uuid import uuid4
+
 import pytest
 import pytest_asyncio
+from datasette.app import Datasette
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -53,7 +56,9 @@ def _make_datasette(
         kwargs["memory"] = False
         kwargs["files"] = databases
 
-    return Datasette(**kwargs)
+    # Some tests start multiple independent instances with the same upload directory.
+    internal = Path(upload_dir).parent / f"internal-{uuid4().hex}.db"
+    return Datasette(internal=str(internal), **kwargs)
 
 
 @pytest.fixture

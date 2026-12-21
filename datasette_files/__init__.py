@@ -1,6 +1,7 @@
 import asyncio
 import csv
 from datetime import datetime, timezone
+from functools import wraps
 import hashlib
 import io
 import json
@@ -58,7 +59,7 @@ from .library import (
 from .metadata import ensure_metadata_schema
 from .references import file_references
 from .row_mappings import ensure_row_mappings
-from .storage import SQLiteStorage, configure_sources
+from .storage import PERSISTENCE_REQUIRED, SQLiteStorage, configure_sources
 from .uploads import (
     create_file as create_file,
     upload_complete,
@@ -1234,9 +1235,28 @@ async def sources_json(request, datasette):
     return Response.json({"sources": sources})
 
 
+def _guard_writes(view):
+    # Check before reading upload bodies or starting background jobs. Even
+    # row previews can persist metadata and update the search index.
+    @wraps(view)
+    async def guarded(request, datasette):
+        if request.method == "POST" and not datasette._files_state.persistent:
+            return Response.json(
+                {
+                    "ok": False,
+                    "error": PERSISTENCE_REQUIRED,
+                    "errors": [PERSISTENCE_REQUIRED],
+                },
+                status=503,
+            )
+        return await view(request, datasette)
+
+    return guarded
+
+
 @hookimpl
 def register_routes():
-    return [
+    routes = [
         (
             r"^/-/files/rows/-/(?P<operation>prepare|preview|metadata|create|mapping|add)$",
             rows_api,
@@ -1275,6 +1295,7 @@ def register_routes():
         (r"^/-/files/source/(?P<source_slug>[^/]+)$", source_files),
         (r"^/-/files$", files_index),
     ]
+    return [(pattern, _guard_writes(view)) for pattern, view in routes]
 
 
 def _render_file_cell(datasette, value, column, table):
@@ -1465,6 +1486,10 @@ async def _run_csv_import(
 
 async def import_file_view(request, datasette):
     """GET/POST /-/files/import/{file_id} - import a file as a database table."""
+    if request.method not in ("GET", "POST"):
+        return Response.text(
+            "Method not allowed", status=405, headers={"Allow": "GET, POST"}
+        )
     file_id = request.url_vars["file_id"]
     row = await _get_file_record(datasette, file_id)
     if row is None:

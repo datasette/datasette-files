@@ -619,7 +619,10 @@ class DatasetteFilePicker extends HTMLElement {
         this._folderFilter.add(new Option(folder.name, folder.id));
       }
       this._folderFilter.hidden = !data.folders.length;
-      if (!this._uploadableIds.size) return;
+      if (!this._uploadableIds.size) {
+        if (data.warning) throw new Error(data.warning);
+        return;
+      }
       const problem = uploadOptions(data, this._folderSelect, this._sourceSelect);
       if (problem) throw new Error(problem);
       if (data.warning) {
