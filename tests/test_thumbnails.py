@@ -97,6 +97,39 @@ async def test_pillow_generates_thumbnail():
 
 
 @pytest.mark.asyncio
+async def test_large_jpeg_reduced_before_exif_rotation_and_pixel_check():
+    from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
+
+    # 1.92 MP exceeds the cap. A half-resolution JPEG decode fits at 0.48 MP.
+    image = Image.new("RGB", (1600, 1200), color="blue")
+    exif = Image.Exif()
+    exif[274] = 6  # Rotate 90 degrees clockwise
+    data = io.BytesIO()
+    image.save(data, format="JPEG", exif=exif)
+    gen = PillowThumbnailGenerator(max_pixels=500_000)
+    result = await gen.generate(data.getvalue(), "image/jpeg", "portrait.jpg")
+    assert result.content_type == "image/jpeg"
+    with Image.open(io.BytesIO(result.thumb_bytes)) as thumbnail:
+        assert thumbnail.size == (150, 200)
+        thumbnail.verify()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("format", ["JPEG", "PNG"])
+async def test_thumbnail_checks_actual_decode_size_even_for_claimed_jpeg(format):
+    from datasette_files.base import ThumbnailGenerationError
+    from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
+
+    data = io.BytesIO()
+    Image.new("RGB", (1600, 1200)).save(data, format=format)
+    # JPEG draft mode still exceeds this cap. PNG cannot use it at all.
+    gen = PillowThumbnailGenerator(max_pixels=100_000)
+    with pytest.raises(ThumbnailGenerationError) as exc:
+        await gen.generate(data.getvalue(), "image/jpeg", "image.jpg")
+    assert exc.value.skipped and exc.value.reason == "too_many_pixels"
+
+
+@pytest.mark.asyncio
 async def test_pillow_preserves_transparency():
     from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
 
@@ -122,7 +155,7 @@ async def test_thumbnail_endpoint_for_text_file(datasette_browse_allowed, upload
     response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/svg+xml"
-    assert "cache-control" not in response.headers
+    assert response.headers["cache-control"] == "private, no-cache"
     assert "TXT" in response.text
 
 
@@ -206,7 +239,7 @@ async def test_thumbnail_endpoint_for_image(datasette_browse_allowed, upload_dir
     response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
     assert response.status_code == 200
     assert response.headers["content-type"] in ("image/jpeg", "image/png")
-    assert "cache-control" not in response.headers
+    assert response.headers["cache-control"] == "private, no-cache"
     thumb = Image.open(io.BytesIO(response.content))
     assert thumb.width <= 200
     assert thumb.height <= 200
@@ -723,8 +756,6 @@ async def test_thumbnail_generation_is_serialized_by_default(upload_dir):
 
 @pytest.mark.asyncio
 async def test_missing_source_does_not_permanently_break_thumbnails(upload_dir):
-    import datasette_files
-
     ds = _make_datasette(
         upload_dir,
         permissions={"files-browse": True, "files-upload": True},
@@ -739,12 +770,12 @@ async def test_missing_source_does_not_permanently_break_thumbnails(upload_dir):
     url = f"/-/files/{data['file_id']}/thumbnail"
 
     # Simulate the source being temporarily unavailable (e.g. removed from config)
-    storage = datasette_files._sources.pop("test-uploads")
+    storage = ds._files_state.sources.pop("test-uploads")
     try:
         response = await ds.client.get(url)
         assert response.headers["content-type"] == "image/svg+xml"
     finally:
-        datasette_files._sources["test-uploads"] = storage
+        ds._files_state.sources["test-uploads"] = storage
 
     # Once the source is back, thumbnails should generate again
     response = await ds.client.get(url)
@@ -961,6 +992,8 @@ def test_thumbnail_safety_defaults_are_shared():
     from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
 
     generator = PillowThumbnailGenerator()
+    # Common 4032 × 3024 phone photos slightly exceed 12 million pixels.
+    assert base.DEFAULT_THUMBNAIL_MAX_PIXELS == 15_000_000
     assert generator.max_pixels == base.DEFAULT_THUMBNAIL_MAX_PIXELS
     assert generator.memory_limit_bytes == base.DEFAULT_THUMBNAIL_MEMORY_LIMIT_BYTES
 

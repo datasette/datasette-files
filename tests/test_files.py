@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 
-from conftest import _upload_file, _make_datasette, _wait_for_import
+from conftest import _upload_file, _make_datasette, _wait_for_import, expected_disk_path
 
 
 async def _bytes_stream(data: bytes):
@@ -304,12 +304,8 @@ async def test_upload_file(datasette_upload_allowed, upload_dir):
     assert data["content_type"] == "text/plain"
 
     # Verify file exists on disk
-    file_id = data["file_id"]
-    ulid_part = file_id[3:]  # strip "df-"
-    expected_path = os.path.join(upload_dir, ulid_part, "test.txt")
-    assert os.path.exists(expected_path)
-    with open(expected_path) as f:
-        assert f.read() == "Hello from test!"
+    path = expected_disk_path(upload_dir, data["file_id"], "test.txt")
+    assert path.read_text() == "Hello from test!"
 
 
 @pytest.mark.asyncio
@@ -837,24 +833,25 @@ async def test_search_json_exact_file_id_respects_source_filter(
     assert response.json()["files"] == []
 
 
-# --- Homepage action ---
+# --- App menu ---
 
 
 @pytest.mark.asyncio
-async def test_homepage_action_with_browse_permission(datasette_browse_allowed):
-    """Homepage shows 'Manage files' action when actor has files-browse permission."""
-    ds = datasette_browse_allowed
-    response = await ds.client.get("/")
+@pytest.mark.parametrize("path", ["/", "/-/plugins"])
+async def test_manage_files_in_app_menu(datasette_browse_allowed, path):
+    response = await datasette_browse_allowed.client.get(path)
     assert response.status_code == 200
-    assert "Manage files" in response.text
-    assert "/-/files" in response.text
+    menu = response.text.split('class="nav-menu-inner', 1)[1].split("</details>", 1)[0]
+    assert 'href="/-/files"' in menu
+    assert "Manage files" in menu
+    # No duplicate in the homepage actions menu.
+    assert response.text.count("Manage files") == 1
 
 
 @pytest.mark.asyncio
-async def test_homepage_action_without_permission(datasette_with_files):
-    """Homepage does not show 'Manage files' action without files-browse permission."""
-    ds = datasette_with_files
-    response = await ds.client.get("/")
+@pytest.mark.parametrize("path", ["/", "/-/plugins"])
+async def test_manage_files_hidden_without_permission(datasette_with_files, path):
+    response = await datasette_with_files.client.get(path)
     assert response.status_code == 200
     assert "Manage files" not in response.text
 
@@ -895,6 +892,7 @@ async def test_files_index_multi_source(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1062,6 +1060,7 @@ async def test_search_multi_source_permission(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1118,6 +1117,7 @@ async def test_search_multi_source_fts_filtered(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1166,6 +1166,7 @@ async def test_search_actor_specific_permission(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1226,6 +1227,7 @@ async def test_file_info_actor_permission(tmp_path):
 
     ds = Datasette(
         memory=True,
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1443,6 +1445,7 @@ async def test_table_page_only_renders_file_typed_columns(tmp_path):
 
     ds = Datasette(
         [str(tmp_path / "test.db")],
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {
@@ -1535,6 +1538,7 @@ async def test_table_page_loads_file_field_for_file_columns(tmp_path):
     assert response.status_code == 200
     assert "datasette-file-cell.js" in response.text
     assert "datasette-file-field.js" in response.text
+    assert "add-files.js" in response.text
     assert "window.__datasette_files" not in response.text
 
 
@@ -1571,6 +1575,7 @@ async def test_table_page_skips_file_field_without_file_columns(tmp_path):
     assert response.status_code == 200
     assert "datasette-file-cell.js" in response.text
     assert "datasette-file-field.js" not in response.text
+    assert "add-files.js" not in response.text
     assert "window.__datasette_files" not in response.text
 
 
@@ -1867,6 +1872,9 @@ async def test_csv_file_actions_suggests_import(upload_dir):
     assert response.status_code == 200
     assert "Import as table" in response.text
     assert f"/-/files/import/{file_id}" in response.text
+    assert 'aria-haspopup="menu"' in response.text
+    assert f'href="/-/files/import/{file_id}" role="menuitem"' in response.text
+    assert '<span class="dropdown-description">' in response.text
 
 
 @pytest.mark.asyncio
@@ -1940,6 +1948,86 @@ async def test_import_preview_get(upload_dir):
     assert "table_name" in response.text
     # Should have a submit button
     assert "Import" in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_public_db", [False, True])
+async def test_import_preview_filters_database_names(tmp_path, upload_dir, has_public_db):
+    names = ["restricted"] + (["public"] if has_public_db else [])
+    paths = [str(tmp_path / f"{name}.db") for name in names]
+    for path in paths:
+        _create_sqlite_database(path)
+    ds = _make_datasette(
+        upload_dir,
+        databases=paths,
+        permissions={
+            "files-browse": True,
+            "files-upload": True,
+            "create-table": True,
+            "insert-row": True,
+        },
+    )
+    ds.config["databases"] = {
+        "restricted": {"permissions": {"view-database": {"id": "alice"}}}
+    }
+    result = await _upload_file(
+        ds, filename="birds.csv", content=b"name,count\nHeron,2\n", content_type="text/csv"
+    )
+    url = f"/-/files/import/{result['file_id']}"
+    preview = await ds.client.get(url)
+    assert preview.status_code == 200
+    assert "Heron" in preview.text
+    assert "restricted" not in preview.text
+    if has_public_db:
+        assert 'name="database_name" value="public"' in preview.text
+    else:
+        assert 'name="database_name"' not in preview.text
+        assert 'name="table_name"' not in preview.text
+        assert "No databases are available for import" in preview.text
+
+    alice = {"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")}
+    assert 'value="restricted"' in (await ds.client.get(url, cookies=alice)).text
+    denied = await ds.client.post(
+        url, data={"database_name": "restricted", "table_name": "sightings"}
+    )
+    assert denied.status_code == 400
+    assert not (
+        await ds.get_internal_database().execute("SELECT * FROM _datasette_files_imports")
+    ).rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", ["database", "table"])
+async def test_import_progress_checks_target_visibility(tmp_path, upload_dir, hidden):
+    path = str(tmp_path / "archive.db")
+    _create_sqlite_database(path)
+    ds = _make_datasette(
+        upload_dir,
+        databases=[path],
+        permissions={"files-browse": True, "files-upload": True},
+    )
+    rules = {"permissions": {"view-" + hidden: {"id": "alice"}}}
+    ds.config["databases"] = {
+        "archive": rules if hidden == "database" else {"tables": {"sightings": rules}}
+    }
+    result = await _upload_file(ds, filename="birds.csv", content=b"name\nHeron\n")
+    file_id = result["file_id"]
+    job = await ds.get_internal_database().execute_write(
+        """INSERT INTO _datasette_files_imports
+           (file_id, import_type, database_name, table_name, status, error)
+           VALUES (?, 'csv', 'archive', 'sightings', 'error', 'private details')""",
+        [file_id],
+    )
+    alice = {"ds_actor": ds.sign({"a": {"id": "alice"}}, "actor")}
+    for suffix in ("", ".json"):
+        url = f"/-/files/import/{file_id}/{job.lastrowid}{suffix}"
+        allowed = await ds.client.get(url, cookies=alice)
+        assert allowed.status_code == 200
+        assert "sightings" in allowed.text
+        denied = await ds.client.get(url)
+        assert denied.status_code == 403
+        for value in ("archive", "sightings", "private details"):
+            assert value not in denied.text
 
 
 @pytest.mark.asyncio
@@ -2033,6 +2121,7 @@ async def test_import_permission_checks(
 
     ds = Datasette(
         [db_path],
+        internal=str(tmp_path / "internal.db"),
         config={
             "plugins": {
                 "datasette-files": {

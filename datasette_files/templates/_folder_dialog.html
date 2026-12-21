@@ -1,0 +1,17 @@
+<datasette-modal><dialog class="datasette-modal dsf-dialog" id="dsf-create" aria-labelledby="dsf-create-title">
+    <form action="{{ urls.path('/-/files/folders/-/create') }}" method="post" data-index="{{ index_url }}">
+        <div class="modal-header">
+            <h2 class="modal-title" id="dsf-create-title">New folder</h2>
+        </div>
+        <div class="modal-body">
+            <label>Folder name
+                <input type="text" name="name" autocomplete="off" required autofocus>
+            </label>
+            <p class="message-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="modal-btn modal-btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="modal-btn modal-btn-primary">Create folder</button>
+        </div>
+    </form>
+</dialog></datasette-modal>

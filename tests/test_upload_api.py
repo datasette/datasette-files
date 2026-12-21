@@ -1,10 +1,12 @@
 """Tests for the unified prepare/upload/complete upload API and upload UI."""
 
-import pytest
 import json
-import os
+from pathlib import Path
 
-from conftest import _upload_file
+import pytest
+
+from conftest import _upload_file, expected_disk_path
+
 
 # --- Upload page UI ---
 
@@ -302,11 +304,8 @@ async def test_full_upload_flow_file_on_disk(datasette_all_permissions, upload_d
     file_id = data["file"]["id"]
 
     # Verify file on disk
-    ulid_part = file_id[3:]
-    expected_path = os.path.join(upload_dir, ulid_part, "test.pdf")
-    assert os.path.exists(expected_path)
-    with open(expected_path, "rb") as f:
-        assert f.read() == file_content
+    expected_path = expected_disk_path(upload_dir, file_id, "test.pdf")
+    assert expected_path.read_bytes() == file_content
 
     # Verify we can download it
     download = await ds.client.get(f"/-/files/{file_id}/download")
@@ -315,22 +314,50 @@ async def test_full_upload_flow_file_on_disk(datasette_all_permissions, upload_d
 
 
 @pytest.mark.asyncio
-async def test_overlong_filename_is_truncated(datasette_all_permissions, upload_dir):
-    """Overlong filenames should be truncated to a filesystem-safe length."""
+async def test_same_filename_in_shared_directory(
+    datasette_all_permissions, upload_dir, monkeypatch
+):
+    # Both IDs hash to f2. Each upload must still have its own bytes.
+    ds = datasette_all_permissions
+    first = "01mab542whm252593e4stj6015"
+    second = "01mab542whm252593e4stj6024"
+    ids = iter((first, second))
+    monkeypatch.setattr("datasette_files.uploads.ULID", lambda: next(ids))
+    a = await _upload_file(ds, filename="notes.txt", content=b"one")
+    b = await _upload_file(ds, filename="notes.txt", content=b"two")
+
+    directory = Path(upload_dir) / "f2"
+    assert (directory / f"{first}-notes.txt").read_bytes() == b"one"
+    assert (directory / f"{second}-notes.txt").read_bytes() == b"two"
+    assert a["filename"] == b["filename"] == "notes.txt"
+    deleted = await ds.client.post(a["url"] + "/-/delete", json={})
+    assert deleted.status_code == 200
+    assert not (directory / f"{first}-notes.txt").exists()
+    assert (await ds.client.get(b["file"]["download_url"])).content == b"two"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stem,catalog_stem,disk_stem",
+    [
+        ("A" * 500, "A" * 251, "A" * 224),
+        ("鳥" * 83, "鳥" * 83, "鳥" * 74),
+    ],
+)
+async def test_overlong_filename_is_truncated(
+    datasette_all_permissions, upload_dir, stem, catalog_stem, disk_stem
+):
+    """Reserve space for the ULID only on disk and keep the extension intact."""
     ds = datasette_all_permissions
 
     result = await _upload_file(
         ds,
-        filename=("A" * 500) + ".txt",
+        filename=stem + ".txt",
         content=b"hello",
         content_type="text/plain",
     )
 
-    stored_filename = result["filename"]
-    assert stored_filename.endswith(".txt")
-    assert len(stored_filename.encode("utf-8")) <= 255
-
-    file_id = result["file_id"]
-    ulid_part = file_id[3:]
-    expected_path = os.path.join(upload_dir, ulid_part, stored_filename)
-    assert os.path.exists(expected_path)
+    assert result["filename"] == catalog_stem + ".txt"
+    path = expected_disk_path(upload_dir, result["file_id"], disk_stem + ".txt")
+    assert len(path.name.encode("utf-8")) <= 255
+    assert path.read_bytes() == b"hello"

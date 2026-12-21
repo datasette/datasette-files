@@ -1,7 +1,21 @@
-from datasette.app import Datasette
 import asyncio
+import hashlib
 import json
+from pathlib import Path
+from uuid import uuid4
+
 import pytest
+import pytest_asyncio
+from datasette.app import Datasette
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def finish_thumbnail_tasks():
+    # Let any image worker finish before pytest closes this test's event loop.
+    from datasette_files import _drain_eager_thumbnails
+
+    yield
+    await _drain_eager_thumbnails()
 
 
 @pytest.fixture
@@ -10,6 +24,11 @@ def upload_dir(tmp_path):
     d = tmp_path / "uploads"
     d.mkdir()
     return str(d)
+
+
+def expected_disk_path(upload_dir, file_id, filename):
+    bucket = hashlib.sha256(file_id.encode()).hexdigest()[:2]
+    return Path(upload_dir) / bucket / f"{file_id.removeprefix('df-')}-{filename}"
 
 
 def _make_datasette(
@@ -43,7 +62,9 @@ def _make_datasette(
         kwargs["memory"] = False
         kwargs["files"] = databases
 
-    return Datasette(**kwargs)
+    # Some tests start multiple independent instances with the same upload directory.
+    internal = Path(upload_dir).parent / f"internal-{uuid4().hex}.db"
+    return Datasette(internal=str(internal), **kwargs)
 
 
 @pytest.fixture

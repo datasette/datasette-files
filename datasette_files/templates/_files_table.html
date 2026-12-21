@@ -1,9 +1,32 @@
 {% if files %}
-<style>.files-listing td, .files-listing th { padding: 0.4em 0.5em; } .files-listing th { font-weight: bold; } .files-listing td:last-child, .files-listing th:last-child { padding-right: 0; }</style>
+{% include "_create_rows.html" %}
+{% include "_bulk_move.html" %}
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'file-selection.js') }}"></script>
+<div class="dsf-selection" hidden data-total="{{ total }}"
+    {% if row_target %}data-row-target="{{ row_target.query }}"{% endif %}
+    data-folder="{{ folder_filter|default('') }}" data-batch="{{ batch_id|default('') }}"
+    data-source="{{ source_filter|default('') }}" data-query="{{ q|default('') }}">
+    <label><input type="checkbox" data-page> <span>Select page</span></label>
+    <button type="button" data-all hidden>Select all {{ total }} files</button>
+    <span role="status"></span>
+    <button type="button" data-clear hidden>Clear</button>
+    <div class="dsf-selection-actions">
+        <button type="button" class="dsf-button" data-move aria-haspopup="dialog" disabled>
+            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                <path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>
+                <path d="M7 11.5h6m-2.5-2.5 2.5 2.5-2.5 2.5"/>
+            </svg>
+            Move to folder…
+        </button>
+        <button type="button" class="dsf-button" data-create aria-haspopup="dialog" disabled>Create rows…</button>
+    </div>
+</div>
+<div class="dsf-table-wrap">
 <table class="files-listing">
     <thead>
         <tr>
             <th>Filename</th>
+            {% if show_folder|default(true) %}<th>Folder</th>{% endif %}
             <th>Type</th>
             <th>Size</th>
             {% if show_source %}<th>Source</th>{% endif %}
@@ -13,18 +36,31 @@
     <tbody>
         {% for file in files %}
         <tr>
-            <td>
+            <td class="dsf-name">
+                <input type="checkbox" hidden data-file-id="{{ file.id }}" aria-label="Select {{ file.filename }}" title="Shift-click to select a range">
                 <a href="{{ urls.path('/-/files/' ~ file.id) }}">
-                <img src="{{ urls.path('/-/files/' ~ file.id ~ '/thumbnail') }}" alt="{{ file.filename }}" loading="lazy" style="width:60px;height:40px;object-fit:contain;vertical-align:middle;border-radius:2px;margin-right:6px;">
+                    <img src="{{ urls.path('/-/files/' ~ file.id ~ '/thumbnail') }}" alt="" loading="lazy">
                     {{ file.filename }}
                 </a>
             </td>
-            <td>{{ file.content_type or "" }}</td>
-            <td>{{ file.size }} bytes</td>
-            {% if show_source %}<td><a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_slug }}</a></td>{% endif %}
-            <td>{{ file.created_at }}</td>
+            {% if show_folder|default(true) %}
+            <td class="dsf-folder">{% if file.folder_id and file.folder_name %}<a href="{{ urls.path('/-/files') }}?folder_id={{ file.folder_id|urlencode }}{% if row_target %}&amp;{{ row_target.query }}{% endif %}">{{ file.folder_name }}</a>{% endif %}</td>
+            {% endif %}
+            <td class="dsf-type">{{ file.content_type or "" }}</td>
+            <td class="dsf-size">{{ file.size }} bytes</td>
+            {% if show_source %}
+            <td>
+                {% if row_target %}
+                <a href="{{ urls.path('/-/files/search') }}?source={{ file.source_slug|urlencode }}&amp;{{ row_target.query }}">{{ file.source_slug }}</a>
+                {% else %}
+                <a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_slug }}</a>
+                {% endif %}
+            </td>
+            {% endif %}
+            <td class="dsf-date">{{ file.created_at }}</td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
+</div>
 {% endif %}

@@ -2,44 +2,67 @@
 
 {% block title %}{{ file.filename }}{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'files.css') }}">
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'folders.js') }}"></script>
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'references.js') }}"></script>
+{% endblock %}
+
 {% block content %}
+{% set index_url = urls.path('/-/files') %}
+<div class="dsf-page">
+<nav class="dsf-location" aria-label="File location">
+    <a href="{{ index_url }}">Files</a>
+    {% if file.folder_name and file.folder_id %}
+    <span aria-hidden="true">/</span>
+    <a href="{{ index_url }}?folder_id={{ file.folder_id|urlencode }}">{{ file.folder_name }}</a>
+    {% endif %}
+</nav>
+<div class="dsf-bar">
 <h1>{{ file.filename }}</h1>
-
-{% set action_links = file_actions() %}
-{% if action_links %}
-<div class="page-action-menu">
-<details class="actions-menu-links details-menu">
-    <summary>
-        <div class="icon-text">
-            <svg class="icon" aria-labelledby="actions-menu-links-title" role="img" style="color: #fff" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <title id="actions-menu-links-title">File actions</title>
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>File actions</span>
+{% set destinations = folders|selectattr('can_upload')|rejectattr('id', 'equalto', file.folder_id|default(''))|list %}
+{% if can_move and destinations %}
+<button type="button" class="dsf-button" data-open="dsf-move">Move to folder</button>
+<datasette-modal><dialog class="datasette-modal dsf-dialog" id="dsf-move" aria-labelledby="dsf-move-title" aria-describedby="dsf-move-warning">
+    <form action="{{ urls.path('/-/files/' ~ file.id ~ '/-/move') }}" method="post" data-index="{{ index_url }}" data-expected="{{ expected_folder_id|tojson|forceescape }}">
+        <div class="modal-header">
+            <h2 class="modal-title" id="dsf-move-title">Move to folder</h2>
         </div>
-    </summary>
-    <div class="dropdown-menu">
-        <div class="hook"></div>
-        <ul>
-            {% for link in action_links %}
-            <li><a href="{{ link.href }}">{{ link.label }}
-            {% if link.description %}
-                <p class="dropdown-description">{{ link.description }}</p>
-            {% endif %}</a>
-            </li>
-            {% endfor %}
-        </ul>
-    </div>
-</details>
-</div>
+        <div class="modal-body">
+            <p><strong>{{ file.filename }}</strong>{% if file.folder_name %} is in {{ file.folder_name }}{% endif %}</p>
+            <label>Destination
+                <span class="select-wrapper">
+                    <select name="folder_id" required autofocus>
+                        <option value="">Choose a folder</option>
+                        {% for folder in destinations %}
+                        <option value="{{ folder.id }}">{{ folder.name }}</option>
+                        {% endfor %}
+                    </select>
+                </span>
+            </label>
+            <p id="dsf-move-warning" class="message-warning">People who can view files in <strong data-folder-name>the destination folder</strong> may gain access. People who rely on the current folder for access may lose it.</p>
+            <p class="message-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="modal-btn modal-btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="modal-btn modal-btn-primary">Move file</button>
+        </div>
+    </form>
+</dialog></datasette-modal>
 {% endif %}
+</div>
 
-<table>
+{% set action_links, action_title = file_actions(), "File actions" %}
+{% include "_action_menu.html" %}
+
+<table class="dsf-file-info">
     <tr><th>File ID</th><td>{{ file.id }}</td></tr>
     <tr><th>Filename</th><td>{{ file.filename }}</td></tr>
     <tr><th>Content Type</th><td>{{ file.content_type or "unknown" }}</td></tr>
     <tr><th>Size</th><td>{{ file.size }} bytes</td></tr>
+    {% if file.source_slug %}
+    <tr><th>Storage</th><td>{{ file.source_slug }}{% if storage_type %} ({{ "SQLite BLOB" if storage_type == "sqlite" else storage_type }}){% endif %}</td></tr>
+    {% endif %}
     {% if file.content_hash %}
     <tr><th>Content Hash</th><td>{{ file.content_hash }}</td></tr>
     {% endif %}
@@ -47,19 +70,34 @@
     <tr><th>Uploaded By</th><td>{{ file.uploaded_by }}</td></tr>
     {% endif %}
     <tr><th>Created</th><td>{{ file.created_at }}</td></tr>
+    {% if file.batch_id %}
+    <tr><th>Upload</th><td><a href="{{ urls.path('/-/files/search') }}?batch_id={{ file.batch_id|urlencode }}">Files in this upload</a></td></tr>
+    {% endif %}
 </table>
 
 {% if file.content_type and file.content_type.startswith("image/") %}
-<p><img src="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}" alt="{{ file.filename }}" style="max-width: 600px;"></p>
+<p><img src="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}" alt="{{ file.filename }}" style="max-width: min(100%, 600px);"></p>
 {% endif %}
 
 <p><a href="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}">Download {{ file.filename }}</a></p>
+
+<section class="dsf-references" aria-labelledby="dsf-references-title">
+    <h2 id="dsf-references-title">Referenced by</h2>
+    <div class="dsf-reference-tables"></div>
+    <p role="status"><a href="{{ urls.path('/-/files/' ~ file.id ~ '/references.json') }}">View references as JSON</a></p>
+    <button type="button" class="dsf-button" hidden>Retry</button>
+</section>
 
 <h2>Search text</h2>
 
 {% if file.search_text %}
 <p>{{ file.search_text }}</p>
-{% else %}
+{% elif not file.metadata_text %}
 <p><em>No search text set.</em></p>
 {% endif %}
+{% if file.metadata_text %}
+<h3>From metadata</h3>
+<p style="white-space: pre-wrap">{{ file.metadata_text }}</p>
+{% endif %}
+</div>
 {% endblock %}

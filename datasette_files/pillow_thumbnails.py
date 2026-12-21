@@ -46,7 +46,7 @@ def _parse_worker_response(stdout: bytes, returncode) -> ThumbnailResult:
 
 class PillowThumbnailGenerator(ThumbnailGenerator):
     name = "pillow"
-    version = "2"
+    version = "3"
 
     def __init__(
         self,
@@ -68,6 +68,13 @@ class PillowThumbnailGenerator(ThumbnailGenerator):
         max_width: int = 200,
         max_height: int = 200,
     ) -> Optional[ThumbnailResult]:
+        if sys.platform == "emscripten":
+            # Yield between images in Datasette Lite's single web worker.
+            from .pillow_worker import make_thumbnail
+
+            await asyncio.sleep(0)
+            return make_thumbnail(file_bytes, max_width, max_height, self.max_pixels)
+
         header = json.dumps(
             {
                 "max_width": max_width,

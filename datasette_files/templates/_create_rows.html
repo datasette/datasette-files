@@ -1,0 +1,61 @@
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'create-rows.css') }}">
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'create-rows.js') }}"></script>
+<datasette-modal>
+<dialog id="dsf-create-rows" class="datasette-modal" aria-labelledby="dsf-rows-title" data-api="{{ urls.path('/-/files/rows/-/') }}"
+        {% if row_target %}data-add-database="{{ row_target.database }}" data-add-table="{{ row_target.table }}"{% endif %}>
+    <div class="modal-header">
+        <h2 id="dsf-rows-title" class="modal-title">Create rows</h2>
+        <span class="modal-meta" hidden></span>
+    </div>
+    <div class="modal-body">
+        <form id="dsf-rows-config" hidden>
+            <fieldset>
+                <div class="dsf-target">
+                    <label class="select-wrapper">Database<select name="database" required></select></label>
+                    <label class="select-wrapper">Table<select name="table" required></select></label>
+                    <label>New table name<input name="new_table" required autocomplete="off"></label>
+                </div>
+                <p class="dsf-hint">
+                    <span id="dsf-rows-target-note"></span>
+                    <button type="button" id="dsf-reset-mappings" hidden>Start over</button>
+                </p>
+                <h3>Columns</h3>
+                <div class="dsf-map-head" aria-hidden="true">
+                    <span>File field</span><span>Table column</span>
+                </div>
+                <div id="dsf-rows-mappings"></div>
+                <div class="dsf-add">
+                    <span class="select-wrapper"><select name="add" aria-label="Add field"></select></span>
+                    <button type="button" class="modal-btn modal-btn-ghost" id="dsf-add-constant">Add constant</button>
+                </div>
+                <label class="dsf-check"><input type="checkbox" name="skip_duplicates" aria-describedby="dsf-duplicate-hint" checked> Skip duplicate files</label>
+                <p id="dsf-duplicate-hint" class="dsf-hint">Skip matching file contents within this selection or already in the destination file column.</p>
+                <p class="dsf-hint">Creating rows updates this table’s default mappings for everyone. Defaults exclude constant values and consent to external services.</p>
+                <p id="dsf-metadata-notice" class="message-warning" hidden></p>
+                <label class="dsf-check message-warning" hidden>
+                    <input type="checkbox" name="external">
+                    <span></span>
+                </label>
+            </fieldset>
+        </form>
+        <div id="dsf-rows-preview" hidden>
+            <h3 tabindex="-1"></h3>
+            <p class="dsf-hint"></p>
+            <div class="dsf-scroll" tabindex="0" role="region" aria-label="Preview rows">
+                <table></table>
+            </div>
+        </div>
+        <ul id="dsf-rows-warnings" class="message-warning" hidden></ul>
+        <div role="status" aria-live="polite"></div>
+        <progress hidden aria-label="Extracting metadata"></progress>
+        <p class="message-error" role="alert" hidden></p>
+    </div>
+    <div class="modal-footer">
+        <button type="button" class="modal-btn modal-btn-ghost" id="dsf-rows-back" hidden>Back</button>
+        <button type="button" class="modal-btn modal-btn-ghost" id="dsf-rows-cancel">Cancel</button>
+        <button type="submit" form="dsf-rows-config" class="modal-btn modal-btn-primary" hidden>Preview</button>
+        <button type="button" class="modal-btn modal-btn-primary" id="dsf-rows-create" hidden>Create rows</button>
+        <a class="modal-btn modal-btn-primary" hidden>View table →</a>
+    </div>
+</dialog>
+</datasette-modal>

@@ -9,7 +9,6 @@
 
 <import-progress
     api-url="{{ urls.path('/-/files/import/' ~ file.id ~ '/' ~ job.id ~ '.json') }}"
-    table-url="/{{ job.database_name }}/{{ job.table_name }}"
     poll-interval="1000"
 ></import-progress>
 
@@ -38,13 +37,17 @@ class ImportProgress extends HTMLElement {
 
   startPolling() {
     const apiUrl = this.getAttribute('api-url');
-    const tableUrl = this.getAttribute('table-url');
     const pollMs = parseInt(this.getAttribute('poll-interval')) || 1000;
 
     const poll = async () => {
       try {
         const response = await fetch(apiUrl);
-        if (!response.ok) { this.stopPolling(); return; }
+        if (!response.ok) {
+          this.querySelector('.status-text').textContent = 'Import progress is no longer available.';
+          this.querySelector('.row-count').textContent = '';
+          this.stopPolling();
+          return;
+        }
         const data = await response.json();
 
         const bar = this.querySelector('.progress-bar');
@@ -61,7 +64,10 @@ class ImportProgress extends HTMLElement {
 
         if (data.status === 'finished') {
           bar.style.background = '#4CAF50';
-          statusText.innerHTML = 'Import complete! <a href="' + data.table_url + '">View table &rarr;</a>';
+          const link = document.createElement('a');
+          link.href = data.table_url;
+          link.textContent = 'View table →';
+          statusText.replaceChildren('Import complete! ', link);
           rowCount.textContent = data.row_count + ' rows imported';
           this.stopPolling();
         } else if (data.status === 'error') {

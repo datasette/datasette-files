@@ -5,6 +5,7 @@
 {% block content %}
 <h1>Import {{ file.filename }}</h1>
 
+{% if databases %}
 <h2>Import options</h2>
 
 <form method="post" action="{{ urls.path('/-/files/import/' ~ file.id) }}">
@@ -15,17 +16,22 @@
     {% if databases|length > 1 %}
     <p>
         <label for="database_name">Database:</label>
-        <select name="database_name" id="database_name">
-            {% for db_name in databases %}
-            <option value="{{ db_name }}">{{ db_name }}</option>
-            {% endfor %}
-        </select>
+        <span class="select-wrapper" style="width: auto; max-width: 100%; --filter-accent: var(--accent, #1a56db)">
+            <select name="database_name" id="database_name">
+                {% for db_name in databases %}
+                <option value="{{ db_name }}">{{ db_name }}</option>
+                {% endfor %}
+            </select>
+        </span>
     </p>
     {% else %}
     <input type="hidden" name="database_name" value="{{ databases[0] }}">
     {% endif %}
     <p><button type="submit">Import</button></p>
 </form>
+{% else %}
+<p>No databases are available for import. You can still preview this file.</p>
+{% endif %}
 
 <h2>Preview</h2>
 
@@ -51,6 +57,6 @@
 </div>
 
 {% if has_more_rows %}
-<p><em>Showing first {{ preview_rows|length }} of {{ file.size }} bytes...</em></p>
+<p><em>Showing the first {{ preview_rows|length }} rows.</em></p>
 {% endif %}
 {% endblock %}

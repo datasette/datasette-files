@@ -1,23 +1,39 @@
 {% extends "base.html" %}
 
 {% block title %}Search files{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'files.css') }}">
+{% endblock %}
 
 {% block content %}
-<h1>Search files</h1>
-
-<form action="{{ urls.path('/-/files/search') }}" method="get" style="margin-bottom: 1.5em;">
-    <p>
-        <input type="search" name="q" value="{{ q }}" placeholder="Search filenames..." style="width: 300px; padding: 6px;">
-        {% if sources|length > 1 %}
-        <select name="source">
+<div class="dsf-page">
+<nav aria-label="Files"><a href="{{ urls.path('/-/files') }}{% if row_target %}?{{ row_target.query }}{% endif %}">{{ "Browse and upload files" if row_target else "Files" }}</a></nav>
+<h1>{{ "Files in this upload" if batch_id else "Search files" }}</h1>
+{% include "_row_target.html" %}
+<form id="dsf-file-search" class="dsf-search" action="{{ urls.path('/-/files/search') }}" method="get" role="search">
+    {% if batch_id %}<input type="hidden" name="batch_id" value="{{ batch_id }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" aria-label="Search files" placeholder="Search files or paste a file ID…">
+    {% if folders %}
+    <span class="select-wrapper">
+        <select name="folder_id" aria-label="Filter by folder">
+            <option value="">All folders</option>
+            {% for folder in folders %}
+            <option value="{{ folder.id }}"{% if folder.id == folder_filter %} selected{% endif %}>{{ folder.name }}</option>
+            {% endfor %}
+        </select>
+    </span>
+    {% endif %}
+    {% if source_filter %}
+    <span class="select-wrapper">
+        <select name="source" aria-label="Filter by source">
             <option value="">All sources</option>
             {% for source in sources %}
             <option value="{{ source }}"{% if source == source_filter %} selected{% endif %}>{{ source }}</option>
             {% endfor %}
         </select>
-        {% endif %}
-        <button type="submit">Search</button>
-    </p>
+    </span>
+    {% endif %}
+    <button type="submit" class="dsf-button">Search</button>
 </form>
 
 {% if q and not files %}
@@ -28,12 +44,13 @@
 {% if total %}
 <p>{{ total }} result{{ "s" if total != 1 else "" }}</p>
 {% endif %}
-{% include "_files_table.html" with context %}
-
+{% set show_source = source_filter %}
+{% include "_files_table.html" %}
 {% if next %}
-<p style="margin-top: 1em;">
-    <a href="{{ urls.path('/-/files/search') }}?q={{ q|urlencode }}{% if source_filter %}&source={{ source_filter|urlencode }}{% endif %}&_next={{ next|urlencode }}">Next</a>
-</p>
+<nav class="dsf-pagination" aria-label="Results">
+    <a href="{{ urls.path('/-/files/search') }}?q={{ q|urlencode }}{% if batch_id %}&amp;batch_id={{ batch_id|urlencode }}{% endif %}{% if folder_filter %}&amp;folder_id={{ folder_filter|urlencode }}{% endif %}{% if source_filter %}&amp;source={{ source_filter|urlencode }}{% endif %}{% if row_target %}&amp;{{ row_target.query }}{% endif %}&amp;_next={{ next|urlencode }}">Next</a>
+</nav>
 {% endif %}
 {% endif %}
+</div>
 {% endblock %}
