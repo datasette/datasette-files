@@ -96,6 +96,24 @@ class DatasetteFileUpload extends HTMLElement {
     this.innerHTML = `
       <style>
         .dsf-upload-controls [hidden] { display: none; }
+        .dsf-upload-options {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: .5rem 1rem;
+          margin-bottom: .75rem;
+        }
+        .dsf-upload-options label:not([hidden]) {
+          display: flex;
+          align-items: center;
+          gap: .5rem;
+          min-width: 0;
+          white-space: nowrap;
+        }
+        .dsf-upload-options .select-wrapper {
+          --filter-accent: var(--accent, #1a56db);
+          width: auto;
+        }
         .dsf-upload-area {
           border: 2px dashed #CBD5E1;
           border-radius: 8px;
@@ -213,8 +231,8 @@ class DatasetteFileUpload extends HTMLElement {
       <p hidden class="dsf-notice message-warning" role="alert"></p>
       <div hidden class="dsf-upload-controls">
       <div class="dsf-upload-options">
-        <label>Upload to <select class="folder-select" name="folder_id"></select></label>
-        <label hidden>Storage <select class="source-select" name="source_slug"></select></label>
+        <label>Upload to <span class="select-wrapper"><select class="folder-select" name="folder_id"></select></span></label>
+        <label hidden>Storage <span class="select-wrapper"><select class="source-select" name="source_slug"></select></span></label>
       </div>
       <div class="dsf-upload-area">
         <p>Drag and drop files here, or <button type="button" class="dsf-browse-link">browse</button></p>

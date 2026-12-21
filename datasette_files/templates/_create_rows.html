@@ -11,8 +11,8 @@
         <form id="dsf-rows-config" hidden>
             <fieldset>
                 <div class="dsf-target">
-                    <label>Database<select name="database" required></select></label>
-                    <label>Table<select name="table" required></select></label>
+                    <label class="select-wrapper">Database<select name="database" required></select></label>
+                    <label class="select-wrapper">Table<select name="table" required></select></label>
                     <label>New table name<input name="new_table" required autocomplete="off"></label>
                 </div>
                 <p class="dsf-hint">
@@ -25,7 +25,7 @@
                 </div>
                 <div id="dsf-rows-mappings"></div>
                 <div class="dsf-add">
-                    <select name="add" aria-label="Add field"></select>
+                    <span class="select-wrapper"><select name="add" aria-label="Add field"></select></span>
                     <button type="button" class="modal-btn modal-btn-ghost" id="dsf-add-constant">Add constant</button>
                 </div>
                 <label class="dsf-check"><input type="checkbox" name="skip_duplicates" aria-describedby="dsf-duplicate-hint" checked> Skip duplicate files</label>

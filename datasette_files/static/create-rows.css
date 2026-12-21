@@ -1,5 +1,8 @@
 dialog#dsf-create-rows {
     --accent: #1a56db;
+    --filter-accent: var(--accent);
+    --filter-control-border: #bfccd9;
+    --filter-control-height: 2.35rem;
     --rule: #d8e6f5;
     --muted: #516278;
     width: min(50rem, calc(100vw - 2rem));
@@ -15,21 +18,23 @@ dialog#dsf-create-rows {
 #dsf-create-rows fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 #dsf-create-rows h3 { margin: 0 0 .5rem; font-size: 1.05rem; }
 #dsf-create-rows label { min-width: 0; font-size: .89rem; font-weight: 500; }
-#dsf-create-rows input:not([type=checkbox]), #dsf-create-rows select {
+#dsf-create-rows .select-wrapper { width: 100%; }
+#dsf-create-rows select { min-width: 0; }
+#dsf-create-rows input:not([type=checkbox]) {
     display: block;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
-    height: 2.35rem;
+    height: var(--filter-control-height);
     padding: .4rem .55rem;
     background: white;
     color: inherit;
-    border: 1px solid #bfccd9;
+    border: 1px solid var(--filter-control-border);
     border-radius: 5px;
     font: inherit;
     font-weight: 400;
 }
-#dsf-create-rows :is(input, select):focus-visible {
+#dsf-create-rows input:focus-visible {
     outline: 3px solid #d5e4fc;
     border-color: var(--accent);
 }
@@ -73,7 +78,8 @@ dialog#dsf-create-rows {
 }
 #dsf-create-rows .dsf-remove:hover { background: #fce8e8; color: #9e2222; }
 #dsf-create-rows .dsf-add { display: flex; flex-wrap: wrap; gap: .5rem; margin: .85rem 0 1rem; }
-#dsf-create-rows .dsf-add select { max-width: 17rem; color: var(--accent); font-weight: 500; }
+#dsf-create-rows .dsf-add .select-wrapper { max-width: 17rem; }
+#dsf-create-rows .dsf-add select { color: var(--accent); font-weight: 500; }
 #dsf-create-rows .dsf-check { display: flex; align-items: baseline; gap: .5rem; font-weight: 400; }
 #dsf-create-rows input[type=checkbox] { margin: 0; accent-color: var(--accent); }
 #dsf-create-rows :is(.message-warning, .message-error) { padding: .8rem; border-radius: 5px; margin: 1rem 0 0; }
@@ -119,5 +125,5 @@ dialog#dsf-create-rows {
     #dsf-create-rows .dsf-map > div { grid-column: 1; }
     #dsf-create-rows .dsf-map > div:nth-child(2)::before { content: "Table column"; font-size: .8rem; color: var(--muted); }
     #dsf-create-rows .dsf-remove { grid-column: 2; grid-row: 1; }
-    #dsf-create-rows .dsf-add select { max-width: 100%; }
+    #dsf-create-rows .dsf-add .select-wrapper { max-width: 100%; }
 }

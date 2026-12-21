@@ -16,11 +16,13 @@
     {% if databases|length > 1 %}
     <p>
         <label for="database_name">Database:</label>
-        <select name="database_name" id="database_name">
-            {% for db_name in databases %}
-            <option value="{{ db_name }}">{{ db_name }}</option>
-            {% endfor %}
-        </select>
+        <span class="select-wrapper" style="width: auto; max-width: 100%; --filter-accent: var(--accent, #1a56db)">
+            <select name="database_name" id="database_name">
+                {% for db_name in databases %}
+                <option value="{{ db_name }}">{{ db_name }}</option>
+                {% endfor %}
+            </select>
+        </span>
     </p>
     {% else %}
     <input type="hidden" name="database_name" value="{{ databases[0] }}">

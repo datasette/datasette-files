@@ -174,6 +174,7 @@ function addMapping(key, column) {
     const constant = input("input", "Constant value");
     constant.placeholder = "Value for every row";
     constant.maxLength = 4096;
+    source.className = "select-wrapper";
     source.append(choose, constant);
     const remove = element("button", "×", "dsf-remove");
     remove.type = "button";
@@ -224,6 +225,7 @@ function addMapping(key, column) {
     }
     select.addEventListener("change", changeColumn);
     changeColumn();
+    target.className = "select-wrapper";
     target.append(select);
   }
   target.append(name);

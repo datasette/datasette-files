@@ -236,14 +236,27 @@ const PICKER_STYLES = `
     font-size: .85rem;
     margin: 8px 0;
   }
-  .upload-row select, .search-row select {
-    background: #fff;
-    border: 1px solid var(--rule);
+  /* Datasette's .select-wrapper styles cannot cross the shadow boundary. */
+  select {
+    appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center / 10px 6px;
+    box-sizing: border-box;
+    border: 1px solid #ccc;
     border-radius: 5px;
     color: var(--ink);
+    cursor: pointer;
     font: inherit;
-    font-size: 0.85rem;
-    padding: 7px 9px;
+    font-size: 0.875rem;
+    line-height: 1.25;
+    padding: 7px 28px 7px 9px;
+  }
+  select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+    outline: none;
+  }
+  @media (pointer: coarse) {
+    select { font-size: 16px; }
   }
   .upload-row input[type="file"] {
     flex: 1;
