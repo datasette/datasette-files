@@ -24,6 +24,7 @@ from .base import (
     StorageCapabilities as StorageCapabilities,
     ThumbnailGenerationError,
 )
+from .create_rows import rows_api
 from .filesystem import FilesystemStorage
 
 from .folders import (
@@ -384,6 +385,8 @@ CREATE TABLE IF NOT EXISTS datasette_files (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     metadata TEXT DEFAULT '{}',
     search_text TEXT DEFAULT '',
+    metadata_text TEXT NOT NULL DEFAULT '',
+    batch_id TEXT,
     UNIQUE(source_id, path)
 );
 
@@ -1231,6 +1234,7 @@ async def sources_json(request, datasette):
 @hookimpl
 def register_routes():
     return [
+        (r"^/-/files/rows/-/(?P<operation>prepare|preview|metadata|create)$", rows_api),
         (r"^/-/files/search\.json$", search_files),
         (r"^/-/files/search$", search_files),
         (r"^/-/files/batch\.json$", batch_json),

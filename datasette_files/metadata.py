@@ -1,8 +1,6 @@
 """Opt-in metadata extraction and caching for Datasette Files."""
 
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime
 import hashlib
 import io
 import json
@@ -11,7 +9,9 @@ import math
 import mimetypes
 import re
 import sys
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 
 from datasette.utils import await_me_maybe
 
@@ -193,7 +193,7 @@ EXIF = MetadataExtractor(
 
 def _validate(extractor, existing):
     if not isinstance(extractor, MetadataExtractor) or not callable(extractor.extract):
-        raise ValueError("Expected a MetadataExtractor")
+        raise TypeError("Expected a MetadataExtractor")
     if type(extractor.external) is not bool or type(extractor.on_upload) is not bool:
         raise ValueError("Expected boolean extractor flags")
     identifier = r"[a-z][a-z0-9_]{0,62}"
@@ -212,10 +212,15 @@ def _validate(extractor, existing):
             or f"{extractor.name}_{key}" in used | RESERVED_KEYS
         ):
             raise ValueError("Invalid or duplicate field key")
-        if not isinstance(field.get("description", ""), str) or not isinstance(field["label"], str) or field["type"] not in (
-            "TEXT",
-            "INTEGER",
-            "REAL",
+        if (
+            not isinstance(field.get("description", ""), str)
+            or not isinstance(field["label"], str)
+            or field["type"]
+            not in (
+                "TEXT",
+                "INTEGER",
+                "REAL",
+            )
         ):
             raise ValueError("Invalid label or column type")
     for key in extractor.search_fields:
@@ -247,7 +252,7 @@ async def _registry(datasette):
                         )
                         continue
                     extractors[extractor.name] = extractor
-        except Exception:
+        except Exception:  # noqa: BLE001 - third-party registration failures are isolated
             logger.warning(
                 "File metadata registration failed for %s", pm.get_name(plugin)
             )
@@ -334,7 +339,7 @@ async def metadata_fields(datasette):
 def _normalize(extractor, values):
     """Bound cache rows and return only the declared SQLite-compatible fields."""
     if not isinstance(values, dict):
-        raise ValueError("Expected a dict")
+        raise TypeError("Expected a dict")
     result = {}
     search = []
     for key, field in extractor.fields.items():
@@ -424,7 +429,13 @@ async def extract_metadata(datasette, row, extractors, actor):
                             LEFT JOIN datasette_files_metadata m
                               ON m.file_id = f.id AND m.extractor = ? AND m.version = ?
                             WHERE f.id = ? AND f.folder_id = ? AND f.content_hash IS ?""",
-                            [name, extractor.version, row["id"], row["folder_id"], row["content_hash"]],
+                            [
+                                name,
+                                extractor.version,
+                                row["id"],
+                                row["folder_id"],
+                                row["content_hash"],
+                            ],
                         )
                     ).first()
                     if cached is None:
@@ -463,7 +474,7 @@ async def extract_metadata(datasette, row, extractors, actor):
                 warnings.append(f"{name}: file exceeds the metadata read limit")
             except TimeoutError:
                 warnings.append(f"{name}: metadata extraction timed out")
-            except Exception:
+            except Exception:  # noqa: BLE001 - continue processing other extractors
                 # Provider errors may contain file contents, API secrets or private paths.
                 warnings.append(f"{name}: metadata extraction failed")
     return result, warnings
@@ -486,7 +497,7 @@ async def extract_on_upload(datasette, file_id, actor):
                 _, warnings = await extract_metadata(datasette, row, names, actor)
                 for warning in warnings:
                     logger.warning("Upload metadata for %s: %s", file_id, warning)
-    except Exception:
+    except Exception:  # noqa: BLE001 - upload has already committed
         logger.warning("Upload metadata unavailable for %s", file_id)
 
 

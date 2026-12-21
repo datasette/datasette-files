@@ -4,7 +4,7 @@ Datasette Files can run several extractors on a file. Each extractor advertises 
 
 ## Photos
 
-The built-in `exif` extractor runs locally, on demand. It supports JPEG, TIFF, PNG, WebP, GIF and BMP images. A photo without EXIF data still has width and height. Missing fields can be left NULL when creating rows.
+The built-in `exif` extractor runs locally, on demand. It supports JPEG, TIFF, PNG, WebP, GIF and BMP images. A photo without EXIF data still has width and height. The row creation API exposes `exif_width` and `exif_height` as `width` and `height`. Missing fields can be left NULL when creating rows.
 
 | Key | SQLite type | Meaning |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Add TEXT fields to `search_fields` to index their values, for example `("descrip
 
 ## External services
 
-Set `external=True` if the callback sends data to another service, such as a vision model. By default an external extractor runs only when explicitly selected. An operator who wants automatic image descriptions on upload must also install a plugin that declares `on_upload=True` and list its extractor name in `datasette.yaml`.
+Set `external=True` if the callback sends data to another service, such as a vision model. By default an external extractor runs only when explicitly selected. Running it from the row creation API requires `files-edit` as well as `files-view` and explicit confirmation with `"external": true`. An operator who wants automatic image descriptions on upload must also install a plugin that declares `on_upload=True` and list its extractor name in `datasette.yaml`.
 
 ```yaml
 plugins:
