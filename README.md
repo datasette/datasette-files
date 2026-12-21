@@ -230,6 +230,8 @@ Send a request like this to `POST /-/files/rows/-/preview`, substituting the IDs
 
 The browser calls `POST /-/files/rows/-/metadata` with `{"ids":["df-…"],"keys":["exif_datetime_original"]}` for groups of up to 20 files to show progress. After extracting metadata, send `"cache_only": true` with create to avoid retrying any failed extractors. Check the response’s `warnings` list. Schema changes and row inserts share a transaction in the destination database. Registration of a new file column and saving the mappings happen separately in the internal database after the insert succeeds.
 
+For a table with saved mappings, send `{"target":{"database":"demo","table":"birds","new":false}}` to `POST /-/files/rows/-/mapping`. This returns the saved `mappings` and a list of `external` extractor names. Send the same `target`, the returned `mappings` and the uploaded file `ids` to `POST /-/files/rows/-/add`. Supply a fresh `value` for each constant and set `external` to `true` only with the user's consent. This operation skips duplicates, rejects changed mappings and cannot create tables or columns.
+
 ### Batch metadata
 
 Fetch several files with `GET /-/files/batch.json?id=df-…&id=df-…`. The response contains a `files` object keyed by ID and omits files the actor cannot view. The table cell component uses it to load file information in batches.
@@ -279,6 +281,8 @@ Once a column is assigned the `file` type, store a `df-...` ID returned from the
 | `POST` | `/-/files/upload/{source_slug}/-/upload` | Upload file content |
 | `POST` | `/-/files/upload/{source_slug}/-/complete` | Complete upload (register file) |
 | `POST` | `/-/files/rows/-/prepare` | Resolve selected files, fields, tables and mappings |
+| `POST` | `/-/files/rows/-/mapping` | Read the saved mappings for one writable table |
+| `POST` | `/-/files/rows/-/add` | Add files using the table's saved mappings |
 | `POST` | `/-/files/rows/-/preview` | Check mappings, preview rows and count duplicates |
 | `POST` | `/-/files/rows/-/metadata` | Extract and cache selected metadata fields |
 | `POST` | `/-/files/rows/-/create` | Insert the rows into a new or existing table |

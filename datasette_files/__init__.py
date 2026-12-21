@@ -1237,7 +1237,10 @@ async def sources_json(request, datasette):
 @hookimpl
 def register_routes():
     return [
-        (r"^/-/files/rows/-/(?P<operation>prepare|preview|metadata|create)$", rows_api),
+        (
+            r"^/-/files/rows/-/(?P<operation>prepare|preview|metadata|create|mapping|add)$",
+            rows_api,
+        ),
         (r"^/-/files/search\.json$", search_files),
         (r"^/-/files/search$", search_files),
         (r"^/-/files/batch\.json$", batch_json),

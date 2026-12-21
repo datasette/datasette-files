@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datasette import Forbidden, Response
 from datasette import permissions
 
-from .library import FILE_ID_RE, _visible_files, json_body, post_only
+from .library import FILE_ID_RE, _visible_files, json_body, mapped_table, post_only
 from .metadata import extract_metadata, metadata_fields
 from .row_destinations import destinations, write_rows
 from .row_mappings import remember_mappings, saved_pairs
@@ -215,8 +215,36 @@ async def _enrich(ds, actor, files, fields, keys, external, *, cache_only=False)
     return warnings
 
 
+async def _table_mapping(ds, actor, target, fields):
+    """Resolve one saved mapping without enumerating all writable tables."""
+    if not isinstance(target, dict) or target.get("new") is not False:
+        raise ValueError("Choose an existing table.")
+    saved = await mapped_table(ds, actor, target.get("database"), target.get("table"))
+    if not saved:
+        raise Forbidden("Cannot add files to this table.")
+    columns, previous = saved
+    pairs = saved_pairs(previous, columns, fields)
+    # The full editor can suggest a subset. A one-click insert should never
+    # silently discard a missing column or unavailable metadata extractor.
+    if pairs != json.loads(previous):
+        raise ValueError(
+            "The saved mappings are out of date. Review the mappings in Files."
+        )
+    external = sorted(
+        {
+            fields[p["key"]]["extractor"]
+            for p in pairs
+            if fields.get(p["key"], {}).get("external")
+        }
+    )
+    return {"mappings": pairs, "external": external}
+
+
 async def _handle(ds, actor, operation, body):
     fields = await _fields(ds)
+    target = body.get("target")
+    if operation == "mapping":
+        return await _table_mapping(ds, actor, target, fields)
     if operation == "prepare":
         ids = await _selection(ds, actor, body.get("selection"))
         await _files(ds, actor, ids)
@@ -235,10 +263,17 @@ async def _handle(ds, actor, operation, body):
         warnings = await _enrich(ds, actor, files, fields, body.get("keys"), external)
         return dict(warnings=warnings)
 
-    target = body.get("target")
     mappings = _mappings(body, fields)
+    quick_add = operation == "add"
+    if quick_add:
+        current = await _table_mapping(ds, actor, target, fields)
+        pairs = [{"key": m["key"], "column": m["column"]} for m in mappings]
+        if pairs != current["mappings"]:
+            raise ValueError(
+                "The saved mappings changed. Review the mappings in Files."
+            )
     keys = [m["key"] for m in mappings if m["key"] != "constant"]
-    skip = body.get("skip_duplicates", True)
+    skip = quick_add or body.get("skip_duplicates", True)
     if not isinstance(skip, bool):
         raise ValueError("Invalid duplicate policy.")
     # Validate the destination and compute duplicates before doing any file I/O.
@@ -252,6 +287,7 @@ async def _handle(ds, actor, operation, body):
         [_values(file, mappings) for file in files],
         skip,
         dry_run=preview or needs_metadata,
+        existing_only=quick_add,
     )
     duplicates = set(result["duplicate_ids"]) if skip else set()
     sample = files[:PREVIEW_SIZE] if preview else files
@@ -265,7 +301,7 @@ async def _handle(ds, actor, operation, body):
             fields,
             keys,
             external,
-            cache_only=not preview and body.get("cache_only") is True,
+            cache_only=operation == "create" and body.get("cache_only") is True,
         )
         if not preview:
             # Recheck access, schema and hashes inside the write path. A file
@@ -278,6 +314,7 @@ async def _handle(ds, actor, operation, body):
                     mappings,
                     [_values(file, mappings) for file in pending],
                     skip,
+                    existing_only=quick_add,
                 )
             result["skipped"] += len(duplicates)
             result["duplicate_ids"].extend(duplicates)
@@ -293,7 +330,7 @@ async def _handle(ds, actor, operation, body):
         ]
     if result.get("warning"):
         warnings.append(result.pop("warning"))
-    if not preview and result["inserted"]:
+    if operation == "create" and result["inserted"]:
         try:
             await remember_mappings(ds, target, mappings)
         except sqlite3.Error:
@@ -310,9 +347,18 @@ async def rows_api(request, datasette):
         body = await json_body(request)
         if body is None:
             raise ValueError("Expected a JSON object.")
-        result = await _handle(
-            datasette, request.actor, request.url_vars["operation"], body
-        )
+        operation = request.url_vars["operation"]
+        result = await _handle(datasette, request.actor, operation, body)
+        if operation == "add":
+            inserted, skipped = result["inserted"], result["skipped"]
+            message = f"Added {inserted} row{'s' if inserted != 1 else ''}."
+            if skipped:
+                message += f" Skipped {skipped} duplicate{'s' if skipped != 1 else ''}."
+            datasette.add_message(request, message)
+            if result["warnings"]:
+                datasette.add_message(
+                    request, "Some metadata could not be extracted.", datasette.WARNING
+                )
         return Response.json(result)
     except (ValueError, Forbidden) as ex:
         return Response.json(

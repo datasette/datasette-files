@@ -8,8 +8,9 @@ import pytest
 from datasette.app import Datasette
 from datasette.utils import PrefixedUrlString
 
-from test_create_rows import EXISTING, FILENAME, PHOTO, api, upload
+from test_create_rows import EXISTING, FILENAME, PHOTO, VISION, api, upload
 from test_folders_api import ALICE, BOB, get, post
+from test_metadata import jpeg
 
 pytest_plugins = ["test_create_rows"]
 pytestmark = pytest.mark.asyncio
@@ -34,6 +35,78 @@ async def save_mapping(ds):
     file = await upload(ds)
     await api(ds, "create", ids=[file.id], mappings=[PHOTO, FILENAME], target=EXISTING)
     return file
+
+
+async def test_quick_add_uses_saved_columns_and_skips_duplicates(ds):
+    await api(ds, "mapping", target=EXISTING, status=403)
+    original = await upload(ds)
+    mappings = [PHOTO, FILENAME, {"key": "exif_model", "column": "camera"}]
+    await api(ds, "create", ids=[original.id], target=EXISTING, mappings=mappings)
+    await api(ds, "mapping", BOB, target=EXISTING, status=403)
+    ds.config["permissions"]["insert-row"] = {"id": ["alice", "bob"]}
+    saved = await api(ds, "mapping", BOB, target=EXISTING)
+    assert saved == {"mappings": mappings, "external": []}
+    photo, copy = [
+        await upload(ds, name, jpeg(), actor=BOB, content_type="image/jpeg")
+        for name in ("heron.jpg", "copy.jpg")
+    ]
+    body = dict(ids=[photo.id, copy.id], target=EXISTING, mappings=saved["mappings"])
+    result = await api(ds, "add", BOB, **body)
+    assert (result["inserted"], result["skipped"]) == (1, 1)
+    row = (
+        await ds.get_database("birds").execute(
+            "select photo, filename, camera from observations order by id desc limit 1"
+        )
+    ).first()
+    assert tuple(row) == (photo.id, "heron.jpg", "Model Seven")
+    retry = await api(ds, "add", BOB, skip_duplicates=False, **body)
+    assert (retry["inserted"], retry["skipped"]) == (0, 2)
+    await api(ds, "add", BOB, status=403, **dict(body, ids=[original.id]))
+    ds.config["permissions"]["insert-row"] = ALICE
+    await api(ds, "add", BOB, status=403, **body)
+
+
+async def test_quick_add_rejects_changed_defaults_or_schema(ds):
+    await save_mapping(ds)
+    second = await upload(ds, "second.txt", b"second")
+    body = dict(ids=[second.id], target=EXISTING, mappings=[PHOTO, FILENAME])
+    await api(ds, "add", status=400, **dict(body, target=dict(EXISTING, new=True)))
+    updated = [PHOTO, FILENAME, {"key": "size", "column": "bytes"}]
+    third = await upload(ds, "third.txt", b"third")
+    await api(ds, "create", ids=[third.id], target=EXISTING, mappings=updated)
+    await api(ds, "add", status=400, **body)
+    db = ds.get_database("birds")
+    await db.execute_write("alter table observations rename column bytes to file_size")
+    await api(ds, "add", status=400, **dict(body, mappings=updated))
+    assert "bytes" not in await db.table_columns("observations")
+    assert (await db.execute("select count(*) from observations")).single_value() == 2
+
+
+async def test_quick_add_needs_fresh_constants_and_external_consent(ds, calls):
+    first = await upload(ds)
+    constant = {"key": "constant", "column": "project"}
+    pairs = [PHOTO, FILENAME, VISION, constant]
+    await api(
+        ds,
+        "create",
+        ids=[first.id],
+        target=EXISTING,
+        external=True,
+        mappings=[*pairs[:-1], dict(constant, value="Private")],
+    )
+    assert await api(ds, "mapping", target=EXISTING) == {
+        "mappings": pairs,
+        "external": ["vision"],
+    }
+    calls.clear()
+    second = await upload(ds, "second.txt", b"second")
+    body = dict(ids=[second.id], target=EXISTING, mappings=pairs)
+    await api(ds, "add", status=400, **body)
+    constant["value"] = "Second project"
+    await api(ds, "add", status=403, **body)
+    assert not calls
+    result = await api(ds, "add", external=True, **body)
+    assert result["inserted"] == 1 and len(calls) == 1
 
 
 async def test_only_tables_with_a_saved_file_mapping_get_the_action(ds):

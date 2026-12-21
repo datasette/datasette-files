@@ -148,8 +148,10 @@ async def _can_choose_files(ds, actor):
     return False
 
 
-async def mapped_table_target(ds, actor, database, table):
-    """Check the action and its destination URL against the same live permissions."""
+async def mapped_table(ds, actor, database, table):
+    """Check the menu, modal and Files page against the same live permissions."""
+    if not isinstance(database, str) or not isinstance(table, str):
+        return None
     saved = (
         await ds.get_internal_database().execute(
             """SELECT mappings FROM datasette_files_row_mappings
@@ -170,6 +172,12 @@ async def mapped_table_target(ds, actor, database, table):
     if not any(pair["key"] == "file_id" for pair in pairs):
         return None
     if not await _can_choose_files(ds, actor):
+        return None
+    return columns, saved["mappings"]
+
+
+async def mapped_table_target(ds, actor, database, table):
+    if not await mapped_table(ds, actor, database, table):
         return None
     return {
         "database": database,

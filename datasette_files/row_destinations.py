@@ -218,10 +218,22 @@ async def _fingerprints(ds, actor, ids, include_existing):
     return fingerprints
 
 
-async def write_rows(ds, actor, target, mappings, rows, skip_duplicates, dry_run=False):
+async def write_rows(
+    ds,
+    actor,
+    target,
+    mappings,
+    rows,
+    skip_duplicates,
+    dry_run=False,
+    *,
+    existing_only=False,
+):
     db, description = await resolve_destination(ds, actor, target)
     table = target["table"]
     file_column, columns, additions = _mapping(mappings, description)
+    if existing_only and (not description or additions):
+        raise ValueError("The table changed. Check your column mappings.")
     register = file_column in additions
     if register and not await _allowed(
         ds, actor, TableResource(db.name, table), "set-column-type"
