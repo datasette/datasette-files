@@ -5,7 +5,12 @@ from io import BytesIO
 import pytest
 from datasette.app import Datasette
 
-from datasette_files import CREATE_SQL
+from datasette_files import (
+    CREATE_SQL,
+    _drain_eager_thumbnails,
+    create_file,
+    get_file_for_actor,
+)
 from datasette_files.base import FileTooLarge, StorageCapabilities
 from datasette_files.filesystem import FilesystemStorage
 from datasette_files.storage import SQLiteStorage, configure_sources
@@ -44,6 +49,12 @@ async def chunks(*data):
 
 def filesystem(path):
     return {"storage": "filesystem", "config": {"root": str(path)}}
+
+
+def root_instance(**kwargs):
+    ds = Datasette(memory=True, **kwargs)
+    ds.root_enabled = True  # Match the CLI's --root flag.
+    return ds
 
 
 @pytest.mark.asyncio
@@ -220,3 +231,74 @@ async def test_multiple_and_read_only_sources(instances, tmp_path):
     for invalid in ("reader", "missing"):
         with pytest.raises(ValueError, match="default_source"):
             await instances({"sources": sources, "default_source": invalid})
+
+
+@pytest.mark.asyncio
+async def test_personal_upload_survives_restart_and_switch_to_disk(tmp_path):
+    actor = {"id": "root"}
+    internal = str(tmp_path / "internal.db")
+    ds = root_instance(internal=internal)
+    try:
+        first = await create_file(
+            ds, actor=actor, filename="note.txt", stream=chunks(b"original")
+        )
+        assert first.source_slug == "internal"
+        assert first.folder_id
+    finally:
+        await _drain_eager_thumbnails()
+        ds.close()
+
+    uploads = tmp_path / "uploads"
+    config = {
+        "plugins": {"datasette-files": {"sources": {"disk": filesystem(uploads)}}}
+    }
+    ds = root_instance(internal=internal, config=config)
+    try:
+        second = await create_file(
+            ds, actor=actor, filename="note.txt", stream=chunks(b"on disk")
+        )
+        assert second.id != first.id
+        assert second.source_slug == "disk"
+        assert second.folder_id == first.folder_id
+        assert next(uploads.rglob("note.txt")).read_bytes() == b"on disk"
+    finally:
+        await _drain_eager_thumbnails()
+        ds.close()
+
+    ds = root_instance(internal=internal, config=config)
+    try:
+        for saved, data in ((first, b"original"), (second, b"on disk")):
+            reopened = await get_file_for_actor(ds, actor=actor, file_id=saved.id)
+            assert reopened.folder_id == first.folder_id
+            assert await reopened.read() == data
+        db = ds.get_internal_database()
+        assert (
+            await db.execute("SELECT count(*) FROM datasette_files_blobs")
+        ).single_value() == 1
+    finally:
+        ds.close()
+
+
+@pytest.mark.asyncio
+async def test_catalog_rejection_leaves_no_blob():
+    ds = root_instance()
+    try:
+        await ds.invoke_startup()
+        db = ds.get_internal_database()
+        await db.execute_write("""
+            CREATE TRIGGER reject_file BEFORE INSERT ON datasette_files BEGIN
+                SELECT RAISE(ABORT, 'catalog rejected file');
+            END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="catalog rejected file"):
+            await create_file(
+                ds, actor={"id": "root"}, filename="x", stream=chunks(b"x")
+            )
+        for table in (
+            "datasette_files",
+            "datasette_files_blobs",
+            "datasette_files_fts",
+        ):
+            assert not (await db.execute(f"SELECT 1 FROM {table}")).rows
+    finally:
+        ds.close()

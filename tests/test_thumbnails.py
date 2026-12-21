@@ -122,7 +122,7 @@ async def test_thumbnail_endpoint_for_text_file(datasette_browse_allowed, upload
     response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/svg+xml"
-    assert "cache-control" not in response.headers
+    assert response.headers["cache-control"] == "private, no-cache"
     assert "TXT" in response.text
 
 
@@ -206,7 +206,7 @@ async def test_thumbnail_endpoint_for_image(datasette_browse_allowed, upload_dir
     response = await ds.client.get(f"/-/files/{file_id}/thumbnail")
     assert response.status_code == 200
     assert response.headers["content-type"] in ("image/jpeg", "image/png")
-    assert "cache-control" not in response.headers
+    assert response.headers["cache-control"] == "private, no-cache"
     thumb = Image.open(io.BytesIO(response.content))
     assert thumb.width <= 200
     assert thumb.height <= 200
@@ -723,8 +723,6 @@ async def test_thumbnail_generation_is_serialized_by_default(upload_dir):
 
 @pytest.mark.asyncio
 async def test_missing_source_does_not_permanently_break_thumbnails(upload_dir):
-    import datasette_files
-
     ds = _make_datasette(
         upload_dir,
         permissions={"files-browse": True, "files-upload": True},
@@ -739,12 +737,12 @@ async def test_missing_source_does_not_permanently_break_thumbnails(upload_dir):
     url = f"/-/files/{data['file_id']}/thumbnail"
 
     # Simulate the source being temporarily unavailable (e.g. removed from config)
-    storage = datasette_files._sources.pop("test-uploads")
+    storage = ds._files_state.sources.pop("test-uploads")
     try:
         response = await ds.client.get(url)
         assert response.headers["content-type"] == "image/svg+xml"
     finally:
-        datasette_files._sources["test-uploads"] = storage
+        ds._files_state.sources["test-uploads"] = storage
 
     # Once the source is back, thumbnails should generate again
     response = await ds.client.get(url)
