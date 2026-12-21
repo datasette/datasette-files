@@ -97,6 +97,39 @@ async def test_pillow_generates_thumbnail():
 
 
 @pytest.mark.asyncio
+async def test_large_jpeg_reduced_before_exif_rotation_and_pixel_check():
+    from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
+
+    # 1.92 MP exceeds the cap. A half-resolution JPEG decode fits at 0.48 MP.
+    image = Image.new("RGB", (1600, 1200), color="blue")
+    exif = Image.Exif()
+    exif[274] = 6  # Rotate 90 degrees clockwise
+    data = io.BytesIO()
+    image.save(data, format="JPEG", exif=exif)
+    gen = PillowThumbnailGenerator(max_pixels=500_000)
+    result = await gen.generate(data.getvalue(), "image/jpeg", "portrait.jpg")
+    assert result.content_type == "image/jpeg"
+    with Image.open(io.BytesIO(result.thumb_bytes)) as thumbnail:
+        assert thumbnail.size == (150, 200)
+        thumbnail.verify()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("format", ["JPEG", "PNG"])
+async def test_thumbnail_checks_actual_decode_size_even_for_claimed_jpeg(format):
+    from datasette_files.base import ThumbnailGenerationError
+    from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
+
+    data = io.BytesIO()
+    Image.new("RGB", (1600, 1200)).save(data, format=format)
+    # JPEG draft mode still exceeds this cap. PNG cannot use it at all.
+    gen = PillowThumbnailGenerator(max_pixels=100_000)
+    with pytest.raises(ThumbnailGenerationError) as exc:
+        await gen.generate(data.getvalue(), "image/jpeg", "image.jpg")
+    assert exc.value.skipped and exc.value.reason == "too_many_pixels"
+
+
+@pytest.mark.asyncio
 async def test_pillow_preserves_transparency():
     from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
 

@@ -33,14 +33,18 @@ def main() -> None:
 
         from PIL import Image, ImageOps
 
+        size = (int(options["max_width"]), int(options["max_height"]))
         image = Image.open(io.BytesIO(file_bytes))
+        if image.format in ("JPEG", "MPO"):
+            # Ask the JPEG decoder to downsample before exif_transpose loads
+            # the pixels. Keep room for rotation and a final Lanczos resize.
+            image.draft(None, (2 * max(size),) * 2)
+        # draft() is a hint. Check the actual dimensions it selected.
         if image.width * image.height > int(options["max_pixels"]):
             _respond({"ok": False, "reason": "too_many_pixels", "skipped": True})
             return
         image = ImageOps.exif_transpose(image)
-        image.thumbnail(
-            (int(options["max_width"]), int(options["max_height"])), Image.LANCZOS
-        )
+        image.thumbnail(size, Image.LANCZOS)
         if image.mode in ("RGBA", "LA", "PA"):
             output_format = "PNG"
             output_content_type = "image/png"

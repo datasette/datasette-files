@@ -46,7 +46,7 @@ def _parse_worker_response(stdout: bytes, returncode) -> ThumbnailResult:
 
 class PillowThumbnailGenerator(ThumbnailGenerator):
     name = "pillow"
-    version = "2"
+    version = "3"
 
     def __init__(
         self,

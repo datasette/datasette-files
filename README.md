@@ -505,6 +505,8 @@ plugins:
 | `thumbnail_process_memory_limit_bytes` | 128 MB | Built-in generator only: address-space limit for the Pillow subprocess on Linux |
 | `thumbnail_eager` | `true` | Generate after upload. Set to `false` to wait for the first request |
 
+For JPEG photos, including MPO images, Pillow requests a reduced resolution from the decoder before loading or rotating the image. The pixel limit applies to the dimensions the decoder selects. For example, a 6,960 × 4,640 JPEG can decode at 870 × 580 for a 200 × 200 thumbnail. The source byte limit still applies to the original file.
+
 The byte limit, concurrency limit and timeout apply to every generator. The pixel limit, process isolation and memory limit are properties of the built-in Pillow generator. It always runs in a separate process, and on Linux that process also receives the configured operating-system memory limit (other platforms still get process isolation but not the address-space limit).
 
 Third-party thumbnail generators run in the Datasette process and receive the full file bytes. The pixel and memory settings above apply only to the built-in generator. Generator plugins that decode untrusted formats should implement their own equivalent safeguards, such as subprocess isolation and decompression-bomb checks.
