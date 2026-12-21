@@ -405,7 +405,10 @@ form.addEventListener("submit", event => {
   run("Preparing preview…", async () => {
     const result = await request("preview", payload);
     duplicates = new Set(result.duplicate_ids);
-    approved = { payload, inserted: result.inserted };
+    approved = {
+      payload, inserted: result.inserted,
+      processed: new Set(result.preview.map(file => file.id)), warnings: result.warnings,
+    };
     renderPreview(payload, result);
   });
 });
@@ -416,8 +419,10 @@ create.addEventListener("click", () => {
   run("Preparing rows…", async () => {
     const keys = [...new Set(payload.mappings.map(mapping => mapping.key)
       .filter(key => fields.get(key)?.extractor))];
-    const pending = ids.filter(id => !payload.skip_duplicates || !duplicates.has(id));
-    const notices = [];
+    const pending = ids.filter(id =>
+      !approved.processed.has(id) && (!payload.skip_duplicates || !duplicates.has(id))
+    );
+    const notices = [...approved.warnings];
     if (keys.length && pending.length) {
       progress.max = pending.length;
       progress.value = 0;
@@ -435,7 +440,9 @@ create.addEventListener("click", () => {
     }
     busy(true, true);
     status.textContent = "Creating rows…";
-    const result = await request("create", payload);
+    // A failed external provider may still have charged for the request.
+    // Reuse only the results from preview and the progress batches.
+    const result = await request("create", { ...payload, cache_only: true });
     viewTable.href = localURL(result.url);
     showStep("done");
     status.textContent = "Created " + rowCount(result.inserted) + " in " +

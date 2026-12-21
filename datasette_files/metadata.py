@@ -252,7 +252,9 @@ async def _registry(datasette):
                         )
                         continue
                     extractors[extractor.name] = extractor
-        except Exception:  # noqa: BLE001 - third-party registration failures are isolated
+        except (
+            Exception
+        ):  # noqa: BLE001 - third-party registration failures are isolated
             logger.warning(
                 "File metadata registration failed for %s", pm.get_name(plugin)
             )
@@ -399,7 +401,7 @@ async def _store(db, row, extractor, digest, data, search):
     await db.execute_write_fn(store)
 
 
-async def extract_metadata(datasette, row, extractors, actor):
+async def extract_metadata(datasette, row, extractors, actor, *, cache_only=False):
     """Run selected extractors on an authorized file. No default or wildcard selection."""
     state = datasette._files_state
     db = datasette.get_internal_database()
@@ -443,6 +445,11 @@ async def extract_metadata(datasette, row, extractors, actor):
                     if digest and cached["content_hash"] == digest:
                         result.update(json.loads(cached["data"]))
                         continue
+                    if cache_only and (digest or not cached["content_hash"]):
+                        warnings.append(
+                            f"{name}: no cached result, leaving fields empty"
+                        )
+                        continue
                     if content is None:
                         if (row["size"] or 0) > MAX_SOURCE_BYTES:
                             raise FileTooLarge.for_limit(MAX_SOURCE_BYTES)
@@ -461,6 +468,11 @@ async def extract_metadata(datasette, row, extractors, actor):
                             if cached["content_hash"] == digest:
                                 result.update(json.loads(cached["data"]))
                                 continue
+                    if cache_only:
+                        warnings.append(
+                            f"{name}: no cached result, leaving fields empty"
+                        )
+                        continue
                     values = await extractor.extract(
                         file_bytes=content,
                         filename=row["filename"],

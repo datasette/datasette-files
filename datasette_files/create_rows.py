@@ -142,7 +142,7 @@ def _values(file, mappings):
     }
 
 
-async def _enrich(ds, actor, files, fields, keys, external):
+async def _enrich(ds, actor, files, fields, keys, external, *, cache_only=False):
     if not isinstance(keys, list) or any(
         not isinstance(k, str) or k not in fields for k in keys
     ):
@@ -162,9 +162,13 @@ async def _enrich(ds, actor, files, fields, keys, external):
         await _files(ds, actor, [f["id"] for f in files], action="files-edit")
     warnings = []
     for file in files:
-        metadata, messages = await extract_metadata(ds, file, extractors, actor)
+        metadata, messages = await extract_metadata(
+            ds, file, extractors, actor, cache_only=cache_only
+        )
         for key, value in metadata.items():
-            file[IMAGE_FIELDS.get(key, key)] = value
+            column = IMAGE_FIELDS.get(key, key)
+            if column in keys:
+                file[column] = value
         if messages:
             warnings.extend(f"{file['filename']} · {message}" for message in messages)
     if "metadata_text" in keys:
@@ -219,7 +223,15 @@ async def _handle(ds, actor, operation, body):
     pending = [file for file in sample if file["id"] not in duplicates]
     warnings = []
     if needs_metadata and pending:
-        warnings = await _enrich(ds, actor, pending, fields, keys, external)
+        warnings = await _enrich(
+            ds,
+            actor,
+            pending,
+            fields,
+            keys,
+            external,
+            cache_only=not preview and body.get("cache_only") is True,
+        )
         if not preview:
             # Recheck access, schema and hashes inside the write path. A file
             # excluded during preflight must never be inserted without metadata.

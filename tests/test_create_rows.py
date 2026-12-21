@@ -440,3 +440,22 @@ async def test_revoke_insert_while_metadata_is_running(ds, monkeypatch):
     db = ds.get_database("birds")
     assert "description" not in await db.table_columns("observations")
     assert not (await db.execute("select * from observations")).rows
+
+
+async def test_cache_only_does_not_retry_an_external_failure(ds, calls):
+    good = await upload(ds)
+    bad = await upload(ds, "bad.txt", b"bad")
+    body = {
+        "target": NEW,
+        "ids": [good.id, bad.id],
+        "mappings": [PHOTO, VISION],
+        "external": True,
+    }
+    preview = await api(ds, "preview", **body)
+    assert len(calls) == 2 and preview["warnings"]
+    saved = await api(ds, "create", **body, cache_only=True)
+    assert len(calls) == 2 and saved["warnings"]
+    values = await ds.get_database("birds").execute(
+        'select description from "Field notes" order by id'
+    )
+    assert [row[0] for row in values.rows] == ["A heron", None]
