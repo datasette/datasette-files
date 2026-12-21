@@ -46,6 +46,7 @@ from .library import (
     folder_mutation,
     folders_json,
     has_library_access,
+    mapped_table_target,
     require_view,
     search_files,
     source_files,
@@ -1701,6 +1702,20 @@ def file_actions(datasette, actor, file, preview_bytes):
             },
         ]
     return []
+
+
+@hookimpl
+async def table_actions(datasette, actor, database, table):
+    target = await mapped_table_target(datasette, actor, database, table)
+    if not target:
+        return []
+    return [
+        {
+            "href": datasette.urls.path("/-/files") + "?" + target["query"],
+            "label": "Add files to this table",
+            "description": "Create a row for each file using this table’s saved mappings.",
+        }
+    ]
 
 
 @hookimpl

@@ -1,0 +1,11 @@
+{% if row_target %}
+<div class="dsf-row-target">
+    <div>
+        <strong>Add files to {{ row_target.database }} / {{ row_target.table }}</strong>
+        <p>{% if batch_id %}Review the selected uploads{% else %}Select files or upload new ones{% endif %}, then preview one row per file.</p>
+    </div>
+    <a href="{{ row_target.url }}">Back to table</a>
+</div>
+<input form="dsf-file-search" type="hidden" name="add_database" value="{{ row_target.database }}">
+<input form="dsf-file-search" type="hidden" name="add_table" value="{{ row_target.table }}">
+{% endif %}

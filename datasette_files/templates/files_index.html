@@ -8,16 +8,18 @@
 {% endblock %}
 
 {% block content %}
-{% set index_url = urls.path('/-/files') %}
+{% set index_url = urls.path('/-/files') ~ ('?' ~ row_target.query if row_target else '') %}
+{% set index_params = index_url ~ ('&' if row_target else '?') %}
 <div class="dsf-page">
     <div class="dsf-bar">
         <h1>Files</h1>
-        <form class="dsf-search" action="{{ urls.path('/-/files/search') }}" method="get" role="search">
+        <form id="dsf-file-search" class="dsf-search" action="{{ urls.path('/-/files/search') }}" method="get" role="search">
             {% if selected_folder %}<input type="hidden" name="folder_id" value="{{ selected_folder.id }}">{% endif %}
             <input type="search" name="q" aria-label="Search files" placeholder="Search {{ selected_folder.name if selected_folder else 'all files' }}…">
             <button type="submit" class="dsf-button">Search</button>
         </form>
     </div>
+    {% include "_row_target.html" %}
     <div class="dsf-layout">
         <aside>
             <nav aria-label="File folders" class="dsf-folders">
@@ -28,7 +30,7 @@
                     All files
                 </a>
                 {% for folder in folders %}
-                <a href="{{ index_url }}?folder_id={{ folder.id|urlencode }}"{% if selected_folder and selected_folder.id == folder.id %} aria-current="page"{% endif %}>
+                <a href="{{ index_params }}folder_id={{ folder.id|urlencode }}"{% if selected_folder and selected_folder.id == folder.id %} aria-current="page"{% endif %}>
                     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                         <path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>
                     </svg>
@@ -63,7 +65,7 @@
             {% if may_upload %}
                 {% if upload_sources %}
                 {% if warning %}<p class="message-warning">{{ warning }}</p>{% endif %}
-                <datasette-file-upload{% if selected_folder %} folder-id="{{ selected_folder.id }}"{% endif %}{% if warning %} warning-shown{% endif %}></datasette-file-upload>
+                <datasette-file-upload{% if selected_folder %} folder-id="{{ selected_folder.id }}"{% endif %}{% if warning %} warning-shown{% endif %}{% if row_target %} data-row-search="{{ urls.path('/-/files/search') }}?{{ row_target.query }}"{% endif %}></datasette-file-upload>
                 {% else %}
                 <p class="message-warning">Uploads are disabled because there is no writable storage source.</p>
                 {% endif %}
@@ -74,7 +76,7 @@
             {% set show_folder = not selected_folder %}
             {% include "_files_table.html" %}
             {% if total_pages > 1 %}
-            {% set page_url = index_url ~ '?' ~ ('folder_id=' ~ (selected_folder.id|urlencode) ~ '&' if selected_folder else '') ~ 'page=' %}
+            {% set page_url = index_params ~ ('folder_id=' ~ (selected_folder.id|urlencode) ~ '&' if selected_folder else '') ~ 'page=' %}
             <nav class="dsf-pagination" aria-label="Pages">
                 {% if page > 1 %}<a href="{{ page_url }}{{ page - 1 }}">Previous</a>{% endif %}
                 Page {{ page }} of {{ total_pages }}
@@ -90,7 +92,11 @@
     <details class="dsf-sources">
         <summary>Browse by storage source</summary>
         {% for source in sources %}
+        {% if row_target %}
+        <a href="{{ urls.path('/-/files/search') }}?source={{ source.slug|urlencode }}&amp;{{ row_target.query }}">{{ source.slug }}</a>
+        {% else %}
         <a href="{{ urls.path('/-/files/source/' ~ source.slug) }}">{{ source.slug }}</a>
+        {% endif %}
         {% endfor %}
     </details>
     {% endif %}

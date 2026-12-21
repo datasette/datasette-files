@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from urllib.parse import urlencode
 
 from datasette import Forbidden, NotFound, Response
 from datasette.utils import tilde_encode, urlsafe_components
@@ -15,6 +16,8 @@ from .folders import (
     personal_folder_id,
     validate_folder_name,
 )
+from .row_destinations import resolve_destination
+from .row_mappings import saved_pairs
 
 PAGE_SIZE = 20
 FILE_ID_RE = re.compile(r"^df-[a-z0-9]{26}$")
@@ -107,19 +110,84 @@ async def can_create_folders(ds, actor):
     )
 
 
+async def _has_any(ds, actor, action):
+    resources = await ds.allowed_resources_sql(actor=actor, action=action)
+    result = await ds.get_internal_database().execute(
+        f"SELECT 1 FROM ({resources.sql}) LIMIT 1", resources.params
+    )
+    return bool(result.first())
+
+
 async def has_library_access(ds, actor):
+    return (
+        await can_create_folders(ds, actor)
+        or await _has_any(ds, actor, "files-view-folder")
+        or await _has_any(ds, actor, "files-view")
+    )
+
+
+async def _can_choose_files(ds, actor):
+    """Allow existing files or a usable upload, without creating folders on a table GET."""
+    if await _has_any(ds, actor, "files-view"):
+        return True
+    uploadable = ds._files_state.uploadable
+    if not uploadable:
+        return False
     if await can_create_folders(ds, actor):
         return True
-    db = ds.get_internal_database()
-    for action in ("files-view-folder", "files-view"):
-        resources = await ds.allowed_resources_sql(actor=actor, action=action)
-        if (
-            await db.execute(
-                f"SELECT 1 FROM ({resources.sql}) LIMIT 1", resources.params
-            )
-        ).first():
+    add = await _folder_ids(ds, actor, "files-add-to-folder")
+    if not add:
+        return False
+    visible = await _folder_ids(ds, actor, "files-view-folder")
+    for folder_id in add & visible:
+        folder = await folder_record(ds, folder_id)
+        if folder and (
+            not folder["legacy_slug"] or folder["legacy_slug"] in uploadable
+        ):
             return True
     return False
+
+
+async def mapped_table_target(ds, actor, database, table):
+    """Check the action and its destination URL against the same live permissions."""
+    saved = (
+        await ds.get_internal_database().execute(
+            """SELECT mappings FROM datasette_files_row_mappings
+           WHERE database_name = ? AND table_name = ?""",
+            [database, table],
+        )
+    ).first()
+    if not saved:
+        return None
+    try:
+        _, description = await resolve_destination(
+            ds, actor, {"database": database, "table": table, "new": False}
+        )
+    except (Forbidden, ValueError):
+        return None
+    columns = {c["name"]: c for c in description["columns"]}
+    pairs = saved_pairs(saved["mappings"], columns, {"file_id"})
+    if not any(pair["key"] == "file_id" for pair in pairs):
+        return None
+    if not await _can_choose_files(ds, actor):
+        return None
+    return {
+        "database": database,
+        "table": table,
+        "url": ds.urls.table(database, table),
+        "query": urlencode({"add_database": database, "add_table": table}),
+    }
+
+
+async def _requested_target(ds, request):
+    database = request.args.get("add_database")
+    table = request.args.get("add_table")
+    if database is None and table is None:
+        return None
+    target = await mapped_table_target(ds, request.actor, database, table)
+    if not target:
+        raise Forbidden("Cannot add files to this table.")
+    return target
 
 
 async def folder_context(ds, actor):
@@ -378,6 +446,7 @@ async def search_files(request, datasette):
         data["batch_id"] = batch_id
     if request.path.endswith(".json"):
         return Response.json(dict(data, source=source, folder_id=folder))
+    data["row_target"] = await _requested_target(datasette, request)
     context = await folder_context(datasette, request.actor)
     return Response.html(
         await datasette.render_template(
@@ -434,6 +503,7 @@ async def source_files(request, datasette):
 
 
 async def files_index(request, datasette):
+    row_target = await _requested_target(datasette, request)
     data = await folder_context(datasette, request.actor)
     selected = request.args.get("folder_id", "")
     folder = next((f for f in data["folders"] if f["id"] == selected), None)
@@ -454,6 +524,7 @@ async def files_index(request, datasette):
         if f["legacy_slug"]
     ]
     data.update(
+        row_target=row_target,
         selected_folder=folder,
         folder_filter=selected,
         files=files,

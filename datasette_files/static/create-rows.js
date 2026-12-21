@@ -8,6 +8,8 @@ const inputs = form.elements;
 const database = inputs.database;
 const table = inputs.table;
 const tableName = inputs.new_table;
+const fixedTarget = dialog.hasAttribute("data-add-table");
+const unavailableTarget = "This table is no longer available for adding files. Return to the table and check your permissions and file columns.";
 const mappings = find("#dsf-rows-mappings");
 const review = find("#dsf-rows-preview");
 const count = find(".modal-meta");
@@ -268,7 +270,7 @@ function changeTable(useSuggestions = true) {
     const notes = [];
     if (mapped.size || (previousFile && existing.mapping_source === "saved")) {
       notes.push(existing.mapping_source === "saved" ?
-        "Using your last mappings for this table." : "Suggested mappings match the column names.");
+        "Using this table’s shared default mappings." : "Suggested mappings match the column names.");
       if (used.has("constant")) notes.push("Enter new values for constants.");
       reset.hidden = false;
     }
@@ -301,6 +303,7 @@ function changeDatabase() {
 
 function configuration() {
   const existing = existingTable();
+  if (fixedTarget && !existing) throw new Error(unavailableTarget);
   const name = existing ? existing.name : tableName.value.trim();
   if (!name) throw new Error("Enter a table name.");
   const selected = Array.from(mappings.children, row => row.readMapping());
@@ -384,10 +387,14 @@ function renderPreview(payload, result) {
   heading.focus();
 }
 
+function focusConfiguration() {
+  (fixedTarget ? mappings.querySelector("select") : database).focus();
+}
+
 function configure() {
   approved = null;
   showStep("configure");
-  database.focus();
+  focusConfiguration();
 }
 
 database.addEventListener("change", changeDatabase);
@@ -496,9 +503,19 @@ window.dsfCreateRows = function (selection) {
       ...db,
       tables: db.tables.filter(t => t.can_alter || t.columns.some(column => column.file)),
     })).filter(db => db.can_create || db.tables.length);
+    if (fixedTarget) {
+      // Recheck the table and its saved file column after selection or upload.
+      // Never substitute another table, even if the user can create tables.
+      const db = destinations.find(item => item.name === dialog.dataset.addDatabase);
+      const target = db?.tables.find(item => item.name === dialog.dataset.addTable &&
+        item.mapping_source === "saved" && item.mappings.some(pair => pair.key === "file_id"));
+      destinations = target ? [{ ...db, can_create: false, tables: [target] }] : [];
+      database.disabled = table.disabled = true;
+    }
     if (!ids.length || !destinations.length) {
       showStep("unavailable");
       status.textContent = !ids.length ? "No files are available in this selection." :
+        fixedTarget ? unavailableTarget :
         "No table can accept these files. You need a writable table with a file column, or permission to create a table or add a column.";
       return;
     }
@@ -509,6 +526,6 @@ window.dsfCreateRows = function (selection) {
     changeDatabase();
     configure();
   }).then(() => {
-    if (dialog.open && !form.hidden) database.focus();
+    if (dialog.open && !form.hidden) focusConfiguration();
   });
 };

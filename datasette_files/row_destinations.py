@@ -102,7 +102,7 @@ async def destinations(ds, actor):
     return result
 
 
-async def _destination(ds, actor, target):
+async def resolve_destination(ds, actor, target):
     if not isinstance(target, dict) or not isinstance(target.get("new"), bool):
         raise ValueError("Choose a destination table.")
     database = _name(target.get("database"))
@@ -219,7 +219,7 @@ async def _fingerprints(ds, actor, ids, include_existing):
 
 
 async def write_rows(ds, actor, target, mappings, rows, skip_duplicates, dry_run=False):
-    db, description = await _destination(ds, actor, target)
+    db, description = await resolve_destination(ds, actor, target)
     table = target["table"]
     file_column, columns, additions = _mapping(mappings, description)
     register = file_column in additions

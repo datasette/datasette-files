@@ -2,6 +2,7 @@
 {% include "_create_rows.html" %}
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'file-selection.js') }}"></script>
 <div class="dsf-selection" hidden data-total="{{ total }}"
+    {% if row_target %}data-row-target="{{ row_target.query }}"{% endif %}
     data-folder="{{ folder_filter|default('') }}" data-batch="{{ batch_id|default('') }}"
     data-source="{{ source_filter|default('') }}" data-query="{{ q|default('') }}">
     <label><input type="checkbox" data-page> <span>Select page</span></label>
@@ -33,11 +34,19 @@
                 </a>
             </td>
             {% if show_folder|default(true) %}
-            <td class="dsf-folder">{% if file.folder_id and file.folder_name %}<a href="{{ urls.path('/-/files') }}?folder_id={{ file.folder_id|urlencode }}">{{ file.folder_name }}</a>{% endif %}</td>
+            <td class="dsf-folder">{% if file.folder_id and file.folder_name %}<a href="{{ urls.path('/-/files') }}?folder_id={{ file.folder_id|urlencode }}{% if row_target %}&amp;{{ row_target.query }}{% endif %}">{{ file.folder_name }}</a>{% endif %}</td>
             {% endif %}
             <td class="dsf-type">{{ file.content_type or "" }}</td>
             <td class="dsf-size">{{ file.size }} bytes</td>
-            {% if show_source %}<td><a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_slug }}</a></td>{% endif %}
+            {% if show_source %}
+            <td>
+                {% if row_target %}
+                <a href="{{ urls.path('/-/files/search') }}?source={{ file.source_slug|urlencode }}&amp;{{ row_target.query }}">{{ file.source_slug }}</a>
+                {% else %}
+                <a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_slug }}</a>
+                {% endif %}
+            </td>
+            {% endif %}
             <td class="dsf-date">{{ file.created_at }}</td>
         </tr>
         {% endfor %}

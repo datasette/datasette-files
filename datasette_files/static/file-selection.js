@@ -14,7 +14,7 @@ const filter = {
   folder_id: bar.dataset.folder,
   batch_id: bar.dataset.batch,
 };
-const storageKey = "dsf-selection:" + JSON.stringify(filter);
+const storageKey = "dsf-selection:" + JSON.stringify(filter) + (bar.dataset.rowTarget || "");
 let selectAll = Boolean(filter.batch_id);
 let ids = new Set();
 let anchor = null;
@@ -92,6 +92,11 @@ create.addEventListener("click", () => {
 });
 bar.hidden = false;
 restore();
+// A new upload opens the mapping form once. Preview and insert stay explicit.
+if (bar.dataset.rowTarget && filter.batch_id && location.hash === "#review-rows") {
+  history.replaceState(history.state, "", location.pathname + location.search);
+  create.click();
+}
 window.addEventListener("pageshow", event => {
   if (event.persisted) restore();
 });

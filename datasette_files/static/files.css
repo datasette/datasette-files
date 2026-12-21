@@ -40,6 +40,20 @@
 .dsf-button:hover, .dsf-folders a:hover { background: var(--paper); }
 .dsf-search .dsf-button { background: var(--accent); color: white; border-color: var(--accent); }
 .dsf-search .dsf-button:hover { background: #1949b8; }
+.dsf-row-target {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem 1rem;
+    padding: .8rem 1rem;
+    margin-bottom: 1rem;
+    background: var(--paper);
+    border-left: .25rem solid var(--accent);
+    border-radius: .35rem;
+}
+.dsf-row-target p { margin: .2rem 0 0; color: var(--muted); font-size: .94rem; }
+.dsf-row-target a { white-space: nowrap; }
 .dsf-layout {
     display: grid;
     grid-template-columns: minmax(12rem, 22%) minmax(0, 1fr);

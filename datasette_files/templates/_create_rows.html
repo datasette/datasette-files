@@ -1,7 +1,8 @@
 <link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'create-rows.css') }}">
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'create-rows.js') }}"></script>
 <datasette-modal>
-<dialog id="dsf-create-rows" class="datasette-modal" aria-labelledby="dsf-rows-title" data-api="{{ urls.path('/-/files/rows/-/') }}">
+<dialog id="dsf-create-rows" class="datasette-modal" aria-labelledby="dsf-rows-title" data-api="{{ urls.path('/-/files/rows/-/') }}"
+        {% if row_target %}data-add-database="{{ row_target.database }}" data-add-table="{{ row_target.table }}"{% endif %}>
     <div class="modal-header">
         <h2 id="dsf-rows-title" class="modal-title">Create rows</h2>
         <span class="modal-meta" hidden></span>
@@ -29,6 +30,7 @@
                 </div>
                 <label class="dsf-check"><input type="checkbox" name="skip_duplicates" aria-describedby="dsf-duplicate-hint" checked> Skip duplicate files</label>
                 <p id="dsf-duplicate-hint" class="dsf-hint">Skip matching file contents within this selection or already in the destination file column.</p>
+                <p class="dsf-hint">Creating rows updates this table’s default mappings for everyone. Defaults exclude constant values and consent to external services.</p>
                 <p id="dsf-metadata-notice" class="message-warning" hidden></p>
                 <label class="dsf-check message-warning" hidden>
                     <input type="checkbox" name="external">

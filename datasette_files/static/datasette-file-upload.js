@@ -421,15 +421,17 @@ class DatasetteFileUpload extends HTMLElement {
 
     const count = pending.filter(entry => entry.status === "done").length;
     if (!count) return;
-    const url = filesUrl + "/search?batch_id=" + encodeURIComponent(batchId);
+    const rowSearch = this.dataset.rowSearch;
+    const batchQuery = "batch_id=" + encodeURIComponent(batchId);
+    const url = rowSearch ? rowSearch + "&" + batchQuery + "#review-rows" : filesUrl + "/search?" + batchQuery;
     if (this._files.every(entry => entry.status === "done")) {
-      if (count > 1 && batchId) location.assign(url);
+      if ((count > 1 || rowSearch) && batchId) location.assign(url);
       else location.reload();
     } else if (batchId) {
       // Keep failures visible while giving the user access to successful uploads.
       const link = document.createElement("a");
       link.href = url;
-      link.textContent = `View ${count} uploaded file${count === 1 ? "" : "s"}`;
+      link.textContent = `${rowSearch ? "Review" : "View"} ${count} uploaded file${count === 1 ? "" : "s"}`;
       this.append(link);
     }
   }

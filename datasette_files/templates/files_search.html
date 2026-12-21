@@ -7,9 +7,10 @@
 
 {% block content %}
 <div class="dsf-page">
-<nav aria-label="Files"><a href="{{ urls.path('/-/files') }}">Files</a></nav>
+<nav aria-label="Files"><a href="{{ urls.path('/-/files') }}{% if row_target %}?{{ row_target.query }}{% endif %}">{{ "Browse and upload files" if row_target else "Files" }}</a></nav>
 <h1>{{ "Files in this upload" if batch_id else "Search files" }}</h1>
-<form class="dsf-search" action="{{ urls.path('/-/files/search') }}" method="get" role="search">
+{% include "_row_target.html" %}
+<form id="dsf-file-search" class="dsf-search" action="{{ urls.path('/-/files/search') }}" method="get" role="search">
     {% if batch_id %}<input type="hidden" name="batch_id" value="{{ batch_id }}">{% endif %}
     <input type="search" name="q" value="{{ q }}" aria-label="Search files" placeholder="Search files or paste a file ID…">
     {% if folders %}
@@ -43,7 +44,7 @@
 {% include "_files_table.html" %}
 {% if next %}
 <nav class="dsf-pagination" aria-label="Results">
-    <a href="{{ urls.path('/-/files/search') }}?q={{ q|urlencode }}{% if batch_id %}&amp;batch_id={{ batch_id|urlencode }}{% endif %}{% if folder_filter %}&amp;folder_id={{ folder_filter|urlencode }}{% endif %}{% if source_filter %}&amp;source={{ source_filter|urlencode }}{% endif %}&amp;_next={{ next|urlencode }}">Next</a>
+    <a href="{{ urls.path('/-/files/search') }}?q={{ q|urlencode }}{% if batch_id %}&amp;batch_id={{ batch_id|urlencode }}{% endif %}{% if folder_filter %}&amp;folder_id={{ folder_filter|urlencode }}{% endif %}{% if source_filter %}&amp;source={{ source_filter|urlencode }}{% endif %}{% if row_target %}&amp;{{ row_target.query }}{% endif %}&amp;_next={{ next|urlencode }}">Next</a>
 </nav>
 {% endif %}
 {% endif %}
