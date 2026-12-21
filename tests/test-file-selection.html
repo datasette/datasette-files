@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>File selection tests</title>
+<div class="dsf-selection" hidden data-total="24" data-query="heron" data-folder="birds" data-source="" data-batch="">
+  <label><input type="checkbox" data-page><span>Select page</span></label>
+  <button data-all>Select all</button>
+  <button data-clear>Clear</button>
+  <span role="status"></span>
+  <button data-create>Create rows</button>
+</div>
+<div class="files-listing"></div>
+<div id="results"></div>
+<script type="module">
+  const listing = document.querySelector(".files-listing");
+  const boxes = Array.from({length: 8}, (_, i) => {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.fileId = "file-" + i;
+    listing.append(input);
+    return input;
+  });
+  let selection;
+  window.dsfCreateRows = value => selection = value;
+  await import("../datasette_files/static/file-selection.js");
+  const button = name => document.querySelector("[data-" + name + "]");
+  function shift(i) {
+    boxes[i].dispatchEvent(new MouseEvent("click", {shiftKey: true, bubbles: true}));
+  }
+  function check(message, passed) {
+    const line = document.createElement("p");
+    line.className = passed ? "pass" : "fail";
+    line.textContent = (passed ? "PASS " : "FAIL ") + message;
+    document.getElementById("results").append(line);
+  }
+  const indices = () => boxes.flatMap((box, i) => box.checked ? [i] : []).join(",");
+  button("clear").click();
+  shift(0);
+  check("First Shift-click toggles just one file", indices() === "0");
+  boxes[2].click();
+  shift(6);
+  check("Range is inclusive and preserves earlier selections", indices() === "0,2,3,4,5,6");
+  shift(4);
+  check("Reverse range clears checked items", indices() === "0,2,3");
+  button("create").click();
+  check("Send the selected IDs in order", selection.ids.join() === "file-0,file-2,file-3");
+  button("all").click();
+  shift(1);
+  check("Select all resets the anchor", indices() === "0,2,3,4,5,6,7");
+  shift(5);
+  button("create").click();
+  check("Exclude a range from all matches", selection.all && selection.exclude_ids.sort().join() === "file-1,file-2,file-3,file-4,file-5");
+  check("Keep folder and search filters", selection.folder_id === "birds" && selection.q === "heron");
+  button("clear").click();
+  check("Clear resets the action", button("create").disabled && !button("page").checked);
+  const summary = document.createElement("div");
+  summary.textContent = document.querySelectorAll(".pass").length + " passed";
+  document.getElementById("results").append(summary);
+</script>

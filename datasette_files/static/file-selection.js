@@ -17,6 +17,7 @@ const filter = {
 const storageKey = "dsf-selection:" + JSON.stringify(filter);
 let selectAll = Boolean(filter.batch_id);
 let ids = new Set();
+let anchor = null;
 
 function restore() {
   // Only carry a selection across pagination links or back/forward navigation.
@@ -57,19 +58,27 @@ function toggle(box, checked) {
   else ids.add(box.dataset.fileId);
 }
 
-for (const box of files) {
+for (const [index, box] of files.entries()) {
   box.hidden = false;
-  box.addEventListener("change", () => {
-    toggle(box, box.checked);
+  box.addEventListener("click", event => {
+    // The browser has already toggled the clicked checkbox. Apply its new
+    // state to the range, leaving selections outside the range untouched.
+    const start = event.shiftKey && anchor !== null ? anchor : index;
+    for (let i = Math.min(start, index); i <= Math.max(start, index); i++) {
+      toggle(files[i], box.checked);
+    }
+    anchor = index;
     update();
   });
 }
 page.addEventListener("change", () => {
+  anchor = null;
   for (const box of files) toggle(box, page.checked);
   update();
 });
 for (const button of [all, clear]) {
   button.addEventListener("click", () => {
+    anchor = null;
     selectAll = button === all;
     ids.clear();
     update();

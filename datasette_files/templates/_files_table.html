@@ -26,7 +26,7 @@
         {% for file in files %}
         <tr>
             <td class="dsf-name">
-                <input type="checkbox" hidden data-file-id="{{ file.id }}" aria-label="Select {{ file.filename }}">
+                <input type="checkbox" hidden data-file-id="{{ file.id }}" aria-label="Select {{ file.filename }}" title="Shift-click to select a range">
                 <a href="{{ urls.path('/-/files/' ~ file.id) }}">
                     <img src="{{ urls.path('/-/files/' ~ file.id ~ '/thumbnail') }}" alt="" loading="lazy">
                     {{ file.filename }}
