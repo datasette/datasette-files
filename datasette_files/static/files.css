@@ -18,7 +18,7 @@
 .dsf-bar .dsf-search, .dsf-bar h1, .dsf-bar h2 { margin: 0; }
 .dsf-bar h1 { font-size: 2rem; }
 .dsf-bar h2 { font-size: 1.35rem; }
-.dsf-search input, .dsf-search select, .dsf-dialog input, .dsf-dialog select,
+.dsf-search input, .dsf-search select, .dsf-dialog input,
 .dsf-upload-options select, .dsf-button {
     background: #fff;
     border: 1px solid #bfccd9;
@@ -85,7 +85,8 @@
 }
 .dsf-new { margin-top: .5rem; width: 100%; }
 .dsf-dialog form { min-height: 0; display: flex; flex-direction: column; }
-.dsf-dialog input, .dsf-dialog select { display: block; width: 100%; margin-top: .35rem; }
+.dsf-dialog input, .dsf-dialog .select-wrapper { display: block; width: 100%; margin-top: .35rem; }
+.dsf-dialog .select-wrapper { --filter-accent: var(--accent); }
 .dsf-dialog .message-error, .dsf-dialog .message-warning { margin: 1rem 0 0; }
 .dsf-count, .dsf-sources { color: var(--muted); font-size: .92rem; }
 .dsf-sources { margin-top: 2rem; }

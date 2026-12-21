@@ -31,12 +31,14 @@
         <div class="modal-body">
             <p><strong>{{ file.filename }}</strong>{% if file.folder_name %} is in {{ file.folder_name }}{% endif %}</p>
             <label>Destination
-                <select name="folder_id" required autofocus>
-                    <option value="">Choose a folder</option>
-                    {% for folder in destinations %}
-                    <option value="{{ folder.id }}">{{ folder.name }}</option>
-                    {% endfor %}
-                </select>
+                <span class="select-wrapper">
+                    <select name="folder_id" required autofocus>
+                        <option value="">Choose a folder</option>
+                        {% for folder in destinations %}
+                        <option value="{{ folder.id }}">{{ folder.name }}</option>
+                        {% endfor %}
+                    </select>
+                </span>
             </label>
             <p id="dsf-move-warning" class="message-warning">People who can view files in <strong data-folder-name>the destination folder</strong> may gain access. People who rely on the current folder for access may lose it.</p>
             <p class="message-error" role="alert" hidden></p>
