@@ -42,7 +42,11 @@ Try this with a writable database, for example `uv run datasette --internal inte
 
 The most recent import that inserts at least one row sets the default mappings for everyone who can add files to that table. Files remembers field and column names, including custom column names. Constants need fresh values and external services need fresh consent. A preview, a failed insert or a batch that skips every file leaves the defaults unchanged. When no mapping has been saved, Files suggests matching built-in column names. **Start over** clears the optional suggestions for the current dialog.
 
-On a table with a saved mapping, open **Table actions → Add files to this table**. Select existing files and choose **Create rows…**, or upload new files to open the mapping dialog automatically. The destination stays fixed as you browse folders and search. Review the mappings and preview the rows before confirming. This action requires a writable table, access to the database and table, `insert-row`, and either a file you can view or somewhere you can upload. The saved file column must still have the `file` type. Sharing defaults gives no additional access to files or folders.
+On a table with a saved mapping, open **Table actions → Add files to this table**. Drop files into the dialog or use **browse** to select them. Choose **Upload**, then **Add to table** to apply the saved mappings immediately. The table refreshes and shows how many rows were added and how many duplicates were skipped. Closing the dialog after uploading leaves those files in their folder without creating rows.
+
+Use **Review mappings** after upload to edit the defaults or preview the rows first. For files you already uploaded, use **Choose existing files**, select files in the library and choose **Create rows…**. The destination stays fixed as you browse folders and search.
+
+The table action requires a writable table, access to the database and table, `insert-row`, and either a file you can view or somewhere you can upload. The saved file column must still have the `file` type. Sharing defaults gives no additional access to files or folders.
 
 The internal database stores one row per database and table in `datasette_files_row_mappings`. When upgrading from the per-user schema, Files keeps the entry with the highest rowid for each table. The previous schema recorded no update times, so this uses insertion order to resolve conflicts.
 

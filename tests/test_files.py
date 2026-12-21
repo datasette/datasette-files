@@ -1536,6 +1536,7 @@ async def test_table_page_loads_file_field_for_file_columns(tmp_path):
     assert response.status_code == 200
     assert "datasette-file-cell.js" in response.text
     assert "datasette-file-field.js" in response.text
+    assert "add-files.js" in response.text
     assert "window.__datasette_files" not in response.text
 
 
@@ -1572,6 +1573,7 @@ async def test_table_page_skips_file_field_without_file_columns(tmp_path):
     assert response.status_code == 200
     assert "datasette-file-cell.js" in response.text
     assert "datasette-file-field.js" not in response.text
+    assert "add-files.js" not in response.text
     assert "window.__datasette_files" not in response.text
 
 

@@ -1,0 +1,33 @@
+#dsf-add-files .modal-body {
+    font-size: .92rem;
+    overflow-wrap: anywhere;
+}
+#dsf-add-files .dsf-add-hint {
+    margin: 0 0 1rem;
+    line-height: 1.45;
+    color: var(--muted);
+}
+#dsf-add-files [role=status]:not(:empty),
+#dsf-add-files form label {
+    display: block;
+    font-weight: 500;
+    margin-bottom: .75rem;
+}
+#dsf-add-files input[type=text] {
+    display: block;
+    margin-top: .3rem;
+    padding: .45rem .6rem;
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid #bfccd9;
+    border-radius: 5px;
+    font: inherit;
+}
+#dsf-add-files .dsf-upload-area p { margin: 0; }
+#dsf-add-files .dsf-file-meta { color: var(--muted); }
+#dsf-add-files .dsf-file-status.done { color: #15753c; }
+#dsf-add-files .dsf-file-status.error { color: #ac2020; }
+#dsf-add-files .modal-btn:disabled { cursor: default; }
+#dsf-add-files.dsf-uploaded :is(.dsf-upload-area, .dsf-upload-options, .dsf-progress-bar) {
+    display: none;
+}

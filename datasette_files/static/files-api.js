@@ -1,6 +1,8 @@
-// Datasette uses the browser's same-origin headers for CSRF protection.
-export const filesUrl = (window.datasetteRecentContext?.base || "/") + "-/files";
+// Older Datasette releases only expose the base URL via the plugin asset path.
+const pluginPath = new URL(import.meta.url).pathname.match(/^(.*\/)-\/static-plugins\//);
+export const filesUrl = (window.datasetteRecentContext?.base || pluginPath?.[1] || "/") + "-/files";
 
+// Datasette uses the browser's same-origin headers for CSRF protection.
 export async function postJSON(url, body) {
   const response = await fetch(url, {
     method: "POST",

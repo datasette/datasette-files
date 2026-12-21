@@ -66,6 +66,16 @@ class DatasetteFileUpload extends HTMLElement {
     this._loadDestinations();
   }
 
+  disconnectedCallback() {
+    for (const { file } of this._files) this._releaseThumbnail(file);
+  }
+
+  _releaseThumbnail(file) {
+    const url = this._thumbUrls.get(file);
+    if (url) URL.revokeObjectURL(url);
+    this._thumbUrls.delete(file);
+  }
+
   async _loadDestinations() {
     this._folder = this.querySelector(".folder-select");
     this._storage = this.querySelector(".source-select");
@@ -279,6 +289,7 @@ class DatasetteFileUpload extends HTMLElement {
   }
 
   _addFiles(fileList) {
+    if (this._uploading) return;
     for (const file of fileList) {
       this._files.push({
         file,
@@ -289,6 +300,11 @@ class DatasetteFileUpload extends HTMLElement {
       });
     }
     this._renderFileList();
+    this.dispatchEvent(new Event("selectionchange"));
+  }
+
+  get pendingCount() {
+    return this._files.filter(entry => entry.status === "pending").length;
   }
 
   _renderFileList() {
@@ -297,8 +313,6 @@ class DatasetteFileUpload extends HTMLElement {
     const btn = this.querySelector('.dsf-upload-btn');
 
     list.innerHTML = '';
-
-    const pending = this._files.filter(f => f.status === 'pending');
 
     for (let i = 0; i < this._files.length; i++) {
       const entry = this._files[i];
@@ -366,15 +380,17 @@ class DatasetteFileUpload extends HTMLElement {
       li.appendChild(details);
 
       // Remove button (only for pending files)
-      if (entry.status === 'pending') {
+      if (!this._uploading && entry.status === 'pending') {
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'dsf-file-remove';
         removeBtn.innerHTML = '&times;';
         removeBtn.title = 'Remove';
         removeBtn.addEventListener('click', () => {
+          this._releaseThumbnail(entry.file);
           this._files.splice(i, 1);
           this._renderFileList();
+          this.dispatchEvent(new Event("selectionchange"));
         });
         li.appendChild(removeBtn);
       }
@@ -382,9 +398,10 @@ class DatasetteFileUpload extends HTMLElement {
       list.appendChild(li);
     }
 
-    if (pending.length > 0 && !this._uploading) {
+    if (this.hasAttribute("manual")) return;
+    if (this.pendingCount && !this._uploading) {
       actions.style.display = 'flex';
-      btn.textContent = pending.length === 1 ? 'Upload' : 'Upload all';
+      btn.textContent = this.pendingCount === 1 ? 'Upload' : 'Upload all';
       btn.disabled = false;
     } else if (this._uploading) {
       actions.style.display = 'flex';
@@ -395,7 +412,10 @@ class DatasetteFileUpload extends HTMLElement {
     }
   }
 
-  async _uploadAll() {
+  // A containing dialog can own the submit button and use the completed
+  // file IDs directly, without navigating away to the upload batch.
+  async upload() {
+    if (this._uploading || !this.pendingCount) return;
     const destination = this._source ? {} : uploadDestination(this._folder, this._storage);
     if (!destination) return;
     const chooseStorage = !this._storage.disabled;
@@ -437,7 +457,15 @@ class DatasetteFileUpload extends HTMLElement {
     this._storage.disabled = !chooseStorage;
     this._renderFileList();
 
-    const count = pending.filter(entry => entry.status === "done").length;
+    const ids = pending.filter(entry => entry.status === "done").map(entry => entry.fileId);
+    return { ids, batchId, failed: pending.length - ids.length };
+  }
+
+  async _uploadAll() {
+    const result = await this.upload();
+    if (!result) return;
+    const { ids, batchId } = result;
+    const count = ids.length;
     if (!count) return;
     const rowSearch = this.dataset.rowSearch;
     const batchQuery = "batch_id=" + encodeURIComponent(batchId);
@@ -455,4 +483,6 @@ class DatasetteFileUpload extends HTMLElement {
   }
 }
 
-customElements.define('datasette-file-upload', DatasetteFileUpload);
+if (!customElements.get('datasette-file-upload')) {
+  customElements.define('datasette-file-upload', DatasetteFileUpload);
+}

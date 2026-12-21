@@ -1318,6 +1318,12 @@ async def extra_js_urls(
         ):
             urls.append(
                 {
+                    "url": _static_plugin_url("add-files.js"),
+                    "module": True,
+                }
+            )
+            urls.append(
+                {
                     "url": _static_plugin_url(
                         "datasette-file-field.js",
                         [
@@ -1716,7 +1722,7 @@ async def table_actions(datasette, actor, database, table):
         {
             "href": datasette.urls.path("/-/files") + "?" + target["query"],
             "label": "Add files to this table",
-            "description": "Create a row for each file using this table’s saved mappings.",
+            "description": "Upload files or choose existing files using this table’s saved mappings.",
         }
     ]
 
