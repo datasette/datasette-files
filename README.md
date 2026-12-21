@@ -29,6 +29,21 @@ Use **New folder** to create a folder. Open **Folder settings** to copy its ID o
 
 Open a file and choose **Move to folder** to change its location. Anyone relying on access through the old folder can lose access, and people with permission to view files in the new folder can gain it. The file keeps its `df-…` ID, URLs, owner and storage location. Links from table rows keep working for users who can still view the file.
 
+## Create a row for each file
+
+Try this with a writable database, for example `uv run datasette --internal internal.db --root --create birds.db`. Upload several photos together. When the upload finishes, **Files in this upload** opens with the batch selected. You can return to it from any of those files. For an existing library, open a folder and search for `jpeg`. Select individual files, Shift-click to select or clear a range on the page, or choose all matching files across pages. You can uncheck individual results after selecting all.
+
+1. Choose **Create rows…** to take a snapshot of the selection, up to 10,000 files.
+2. Choose the database and an existing table or **New table…**. New tables get an integer primary key called `id`. Choose a file column, or add one if you have permission. It stores a file ID and uses Datasette’s `file` type so the table can show thumbnails and link back to the files.
+3. Choose **Add field…** to include values such as the filename, byte size, image dimensions, date taken, latitude and longitude. Choose **Add constant** to put the same value in every row. Check who can read the table before copying sensitive values such as GPS coordinates.
+4. Choose **Preview** to check the counts and inspect up to five files. Missing metadata appears as NULL. Confirm to insert the rows, then choose **View table**.
+
+**Skip duplicate files** is on by default. Files compares SHA-256 hashes within the selection and against files you can view that are already referenced in the chosen column. The first selected copy wins. If a file lacks a usable SHA-256 hash, only its exact file ID matches. Turning off this option allows repeat references. Neither option removes any uploaded bytes or overwrites existing rows.
+
+When you select an existing table, Files suggests your last successful mappings for that database and table, including custom column names. The internal database stores the pairs of fields and columns for your actor ID. Constants need fresh values and external services need fresh consent. If there is no saved mapping, matching built-in column names are suggested. **Start over** clears the optional suggestions for the current dialog. A preview, a failed insert or a batch that skips every file leaves the saved mappings unchanged.
+
+Multiple plugins can process the same file. The built-in EXIF reader runs locally. Other plugins can supply additional fields and contribute descriptions, tags or transcriptions to search without overwriting your own search text. See [Writing metadata extractors](docs/metadata.md) for an example, limits, caching and external service settings.
+
 ## Storage
 
 A **folder** organizes files and controls inherited permissions. A **source** tells Datasette where to store the bytes. A folder can contain files from multiple sources, and one source can store files from many folders.
@@ -149,6 +164,8 @@ The browser and file picker use a three-step upload. Use the same actor and Data
 2. **Upload** to the returned `upload_url` using `upload_method` and `upload_headers`. Send the fields in `upload_fields` and a `file` part as multipart form data.
 3. **Complete** with a JSON POST to `complete_url` containing `upload_token`. A successful response has status `201` and a `file` object with the ID, metadata, `url`, `download_url` and `thumbnail_url`.
 
+To group files, generate a random 32-character lowercase hexadecimal `batch_key` and send it with each prepare request in one upload operation. The completion responses include the same `file.batch_id`. Open `/-/files/search?batch_id=…` to view those files. A batch link respects file permissions.
+
 This example uses `curl`, `jq` and a local `photo.jpg`. Set `TOKEN` to a Datasette API token for an actor with upload access.
 
 ```bash
@@ -185,7 +202,29 @@ Each file has an HTML info page at `/-/files/{file_id}` with metadata, an image 
 
 Visit `/-/files/search` to search visible filenames, content types and search text, or paste an exact file ID. Add descriptions, tags or transcriptions to `search_text` to make a file easier to find.
 
-The JSON API at `/-/files/search.json?q=heron` accepts optional `folder_id` and `source` filters. For the next page, send the response's `next` value as the `_next` query parameter with the same filters.
+The JSON API at `/-/files/search.json?q=heron` accepts optional `folder_id`, `source` and `batch_id` filters. For the next page, send the response's `next` value as the `_next` query parameter with the same filters.
+
+### Creating rows through the API
+
+Send JSON to `POST /-/files/rows/-/prepare` with `{"selection":{"ids":["df-…"]}}` or `{"selection":{"all":true,"folder_id":"folder-…","q":"jpeg","exclude_ids":[]}}`. The latter accepts the same filters as search. The response includes the matching `ids`, available `fields` and writable `destinations` with suggested mappings.
+
+Send a request like this to `POST /-/files/rows/-/preview`, substituting the IDs from prepare. To save the rows, send the same body to `POST /-/files/rows/-/create`. Files checks permissions and duplicates again when saving. Preview can populate the metadata cache and search index, but leaves the destination table untouched.
+
+```json
+{
+  "ids": ["df-…"],
+  "target": {"database": "birds", "table": "photos", "new": true},
+  "mappings": [
+    {"key": "file_id", "column": "photo"},
+    {"key": "filename", "column": "original_name"},
+    {"key": "exif_datetime_original", "column": "taken_at"},
+    {"key": "constant", "column": "project", "value": "Shorebirds"}
+  ],
+  "skip_duplicates": true
+}
+```
+
+The browser calls `POST /-/files/rows/-/metadata` with `{"ids":["df-…"],"keys":["exif_datetime_original"]}` for groups of up to 20 files to show progress. After extracting metadata, send `"cache_only": true` with create to avoid retrying any failed extractors. Check the response’s `warnings` list. Schema changes and row inserts share a transaction in the destination database. Registration of a new file column and saving the mappings happen separately in the internal database after the insert succeeds.
 
 ### Batch metadata
 
@@ -235,6 +274,10 @@ Once a column is assigned the `file` type, store a `df-...` ID returned from the
 | `POST` | `/-/files/upload/{source_slug}/-/prepare` | Prepare an upload to a specific source |
 | `POST` | `/-/files/upload/{source_slug}/-/upload` | Upload file content |
 | `POST` | `/-/files/upload/{source_slug}/-/complete` | Complete upload (register file) |
+| `POST` | `/-/files/rows/-/prepare` | Resolve selected files, fields, tables and mappings |
+| `POST` | `/-/files/rows/-/preview` | Check mappings, preview rows and count duplicates |
+| `POST` | `/-/files/rows/-/metadata` | Extract and cache selected metadata fields |
+| `POST` | `/-/files/rows/-/create` | Insert the rows into a new or existing table |
 | `POST` | `/-/files/{file_id}/-/delete` | Delete a file |
 | `POST` | `/-/files/{file_id}/-/update` | Update file metadata |
 | `GET` | `/-/files/{file_id}` | File info page (HTML) |
