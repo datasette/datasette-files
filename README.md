@@ -25,7 +25,9 @@ Datasette Files keeps your folders and file catalog in that database. By default
 
 ## Usage
 
-Choose **Manage files** from the app menu. Drag files into the upload area or click **browse**, then click **Upload**. Files go into **My Files** by default. Use **New folder** to organize them, or open a file and choose **Move to folder**.
+Choose **Manage files** from the app menu. Drag files into the upload area or click **browse**, then click **Upload**. Files go into **My Files** by default.
+
+Use **New folder** to organize your files. Select files in a folder, search results or an upload batch and click **Move to folder**. You can also move a single file from its page.
 
 To attach a file to a row, set a text column’s type to **file** using the column menu. When you add or edit a row, click **Choose file** to upload a file or pick one you already have.
 

@@ -1,5 +1,6 @@
 {% if files %}
 {% include "_create_rows.html" %}
+{% include "_bulk_move.html" %}
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'file-selection.js') }}"></script>
 <div class="dsf-selection" hidden data-total="{{ total }}"
     {% if row_target %}data-row-target="{{ row_target.query }}"{% endif %}
@@ -7,9 +8,18 @@
     data-source="{{ source_filter|default('') }}" data-query="{{ q|default('') }}">
     <label><input type="checkbox" data-page> <span>Select page</span></label>
     <button type="button" data-all hidden>Select all {{ total }} files</button>
-    <button type="button" data-clear hidden>Clear</button>
     <span role="status"></span>
-    <button type="button" class="dsf-button" data-create disabled>Create rows…</button>
+    <button type="button" data-clear hidden>Clear</button>
+    <div class="dsf-selection-actions">
+        <button type="button" class="dsf-button" data-move aria-haspopup="dialog" disabled>
+            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                <path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>
+                <path d="M7 11.5h6m-2.5-2.5 2.5 2.5-2.5 2.5"/>
+            </svg>
+            Move to folder…
+        </button>
+        <button type="button" class="dsf-button" data-create aria-haspopup="dialog" disabled>Create rows…</button>
+    </div>
 </div>
 <div class="dsf-table-wrap">
 <table class="files-listing">

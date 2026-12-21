@@ -1,3 +1,5 @@
+import { setupBulkMove } from "./bulk-move.js";
+
 // A selection can be a list of IDs or a filter with explicit exclusions.
 // The server turns either form into a permission-checked snapshot at preview time.
 const bar = document.querySelector(".dsf-selection");
@@ -6,6 +8,7 @@ const all = bar.querySelector("[data-all]");
 const clear = bar.querySelector("[data-clear]");
 const status = bar.querySelector("[role=status]");
 const create = bar.querySelector("[data-create]");
+const move = bar.querySelector("[data-move]");
 const files = [...document.querySelectorAll(".files-listing input[data-file-id]")];
 const total = Number(bar.dataset.total);
 const filter = {
@@ -18,12 +21,15 @@ const storageKey = "dsf-selection:" + JSON.stringify(filter) + (bar.dataset.rowT
 let selectAll = Boolean(filter.batch_id);
 let ids = new Set();
 let anchor = null;
+let selectionId = history.state?.dsfSelection || Date.now();
 
 function restore() {
   // Only carry a selection across pagination links or back/forward navigation.
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey));
     if (saved && (saved.next === location.href || history.state?.dsfSelection === saved.id)) {
+      // Keep the same selection when going back to a previous page.
+      selectionId = saved.id;
       selectAll = saved.all;
       ids = new Set(saved.ids);
     }
@@ -33,9 +39,8 @@ function restore() {
 
 function save(next) {
   try {
-    const id = history.state?.dsfSelection || Date.now();
-    history.replaceState({ ...history.state, dsfSelection: id }, "");
-    sessionStorage.setItem(storageKey, JSON.stringify({ id, all: selectAll, ids: [...ids], next }));
+    history.replaceState({ ...history.state, dsfSelection: selectionId }, "");
+    sessionStorage.setItem(storageKey, JSON.stringify({ id: selectionId, all: selectAll, ids: [...ids], next }));
   } catch {}
 }
 
@@ -48,7 +53,7 @@ function update() {
   page.nextElementSibling.textContent = total === files.length ? "Select all" : "Select page";
   all.hidden = total <= files.length || count === total;
   clear.hidden = !count;
-  create.disabled = !count;
+  create.disabled = move.disabled = !count;
   status.textContent = count ? count + " selected" : "";
   save(null);
 }
@@ -87,9 +92,11 @@ for (const button of [all, clear]) {
 for (const link of document.querySelectorAll(".dsf-pagination a")) {
   link.addEventListener("click", () => save(link.href));
 }
-create.addEventListener("click", () => {
-  window.dsfCreateRows(selectAll ? { ...filter, all: true, exclude_ids: [...ids] } : { ids: [...ids] });
-});
+function selection() {
+  return selectAll ? { ...filter, all: true, exclude_ids: [...ids] } : { ids: [...ids] };
+}
+create.addEventListener("click", () => window.dsfCreateRows(selection()));
+setupBulkMove(move, selection, () => clear.click());
 bar.hidden = false;
 restore();
 // A new upload opens the mapping form once. Preview and insert stay explicit.

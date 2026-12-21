@@ -6,6 +6,7 @@
   <button data-all>Select all</button>
   <button data-clear>Clear</button>
   <span role="status"></span>
+  <button data-move>Move to folder</button>
   <button data-create>Create rows</button>
 </div>
 <div class="files-listing"></div>
@@ -21,8 +22,28 @@
   });
   let selection;
   window.dsfCreateRows = value => selection = value;
+  const template = await fetch("../datasette_files/templates/_bulk_move.html");
+  document.body.insertAdjacentHTML("beforeend", await template.text());
+  const dialog = document.querySelector("#dsf-bulk-move");
+  dialog.querySelector("form").action = "/-/files/-/move";
+  const folder = dialog.querySelector("select");
+  const submit = dialog.querySelector("[type=submit]");
+  let moveSelection, submitted;
+  window.fetch = async (url, { body }) => {
+    if (url.endsWith("/prepare")) {
+      moveSelection = JSON.parse(body).selection;
+      return Response.json({
+        ids: moveSelection.ids || ["file-0", "file-6", "file-7"],
+        snapshot: "prepared", sample: [],
+        destinations: [{ id: "archive", name: "Archive", already_here: 1 }],
+      });
+    }
+    submitted = JSON.parse(body);
+    return Response.json({ errors: ["Selection changed"] }, { status: 409 });
+  };
   await import("../datasette_files/static/file-selection.js");
   const button = name => document.querySelector("[data-" + name + "]");
+  const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
   function shift(i) {
     boxes[i].dispatchEvent(new MouseEvent("click", {shiftKey: true, bubbles: true}));
   }
@@ -34,6 +55,7 @@
   }
   const indices = () => boxes.flatMap((box, i) => box.checked ? [i] : []).join(",");
   button("clear").click();
+  check("Move needs a selection", button("move").disabled);
   shift(0);
   check("First Shift-click toggles just one file", indices() === "0");
   boxes[2].click();
@@ -43,6 +65,19 @@
   check("Reverse range clears checked items", indices() === "0,2,3");
   button("create").click();
   check("Send the selected IDs in order", selection.ids.join() === "file-0,file-2,file-3");
+  button("move").click();
+  await nextFrame();
+  check("Move uses the same selection", dialog.open && moveSelection.ids.join() === selection.ids.join());
+  check("Choose a destination before moving", submit.disabled && !folder.value);
+  folder.value = "archive";
+  folder.dispatchEvent(new Event("change"));
+  check("Only count files that need moving", !submit.disabled && submit.textContent === "Move 2 files");
+  submit.click();
+  await nextFrame();
+  check("Submit the prepared move", submitted.snapshot === "prepared" && submitted.folder_id === "archive" && submitted.ids.join() === selection.ids.join());
+  check("A failed move keeps the dialog open", dialog.open && dialog.querySelector("[role=alert]").textContent === "Selection changed");
+  button("close").click();
+  check("Cancel keeps the selection", !dialog.open && indices() === "0,2,3");
   button("all").click();
   shift(1);
   check("Select all resets the anchor", indices() === "0,2,3,4,5,6,7");
@@ -50,8 +85,12 @@
   button("create").click();
   check("Exclude a range from all matches", selection.all && selection.exclude_ids.sort().join() === "file-1,file-2,file-3,file-4,file-5");
   check("Keep folder and search filters", selection.folder_id === "birds" && selection.q === "heron");
+  button("move").click();
+  await nextFrame();
+  check("Move uses all matches with exclusions", JSON.stringify(moveSelection) === JSON.stringify(selection));
+  button("close").click();
   button("clear").click();
-  check("Clear resets the action", button("create").disabled && !button("page").checked);
+  check("Clear resets both actions", button("move").disabled && button("create").disabled && !button("page").checked);
   const summary = document.createElement("div");
   summary.textContent = document.querySelectorAll(".pass").length + " passed";
   document.getElementById("results").append(summary);

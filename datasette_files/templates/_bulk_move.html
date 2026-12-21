@@ -1,0 +1,33 @@
+<datasette-modal>
+<dialog id="dsf-bulk-move" class="datasette-modal dsf-dialog" aria-labelledby="dsf-bulk-title">
+    <form method="post" action="{{ urls.path('/-/files/-/move') }}" data-index="{{ urls.path('/-/files') }}{% if row_target %}?{{ row_target.query }}{% endif %}">
+        <div class="modal-header">
+            <h2 class="modal-title" id="dsf-bulk-title">Move to folder</h2>
+            <span class="modal-meta" hidden></span>
+        </div>
+        <div class="modal-body">
+            <div role="status"></div>
+            <div data-options hidden>
+                <div class="dsf-move-sample"></div>
+                <label>Destination folder
+                    <span class="select-wrapper">
+                        <select name="folder_id" required aria-describedby="dsf-already-here dsf-access-note"></select>
+                    </span>
+                </label>
+                <p id="dsf-already-here" role="status" hidden></p>
+                <p id="dsf-access-note">
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="10" cy="10" r="8"/><path d="M10 9.5v4M10 6.5v.1"/>
+                    </svg>
+                    <span>Moving files can change who can see them.</span>
+                </p>
+            </div>
+            <p class="message-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="modal-btn modal-btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="modal-btn modal-btn-primary" disabled>Move files</button>
+        </div>
+    </form>
+</dialog>
+</datasette-modal>
