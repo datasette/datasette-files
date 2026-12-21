@@ -175,6 +175,12 @@ Send `POST /-/files/{file_id}/-/update` with a JSON body such as `{"update": {"s
 
 Each file has an HTML info page at `/-/files/{file_id}` with metadata, an image preview when applicable and a download link. Use `/-/files/{file_id}.json` for metadata or `/-/files/{file_id}/download` for the content. File metadata omits the folder ID and name when the actor cannot browse the folder.
 
+### Finding references
+
+**Referenced by** loads separately from the file page. It looks for the current file ID in columns assigned the `file` type, across tables the viewer can access. Each table shows up to ten matching references. Follow a row's primary key and label to open it, or choose **View all** to open the filtered table. A table with multiple file columns shows the matching column in parentheses. A row that uses the same file twice has two references.
+
+`GET /-/files/{file_id}/references.json` returns `tables` and an `incomplete` flag. Each table has `references` and a `more` list of filtered links for columns with additional matches. The lookup allows up to 50 ms per column and 500 ms overall. If a scan times out, results found so far remain visible and the page offers a retry. Indexing a frequently searched file column can help on large tables.
+
 ### Searching files
 
 Visit `/-/files/search` to search visible filenames, content types and search text, or paste an exact file ID. Add descriptions, tags or transcriptions to `search_text` to make a file easier to find.
@@ -233,6 +239,7 @@ Once a column is assigned the `file` type, store a `df-...` ID returned from the
 | `POST` | `/-/files/{file_id}/-/update` | Update file metadata |
 | `GET` | `/-/files/{file_id}` | File info page (HTML) |
 | `GET` | `/-/files/{file_id}.json` | File metadata (JSON) |
+| `GET` | `/-/files/{file_id}/references.json` | Visible rows referencing this file, grouped by table (JSON) |
 | `GET` | `/-/files/{file_id}/thumbnail` | Generated thumbnail or SVG file-type icon |
 | `GET` | `/-/files/{file_id}/download` | Download file content |
 | `GET` | `/-/files/import/{file_id}` | CSV or TSV import preview page |

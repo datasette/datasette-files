@@ -88,6 +88,46 @@
 .dsf-location { display: flex; gap: .5rem; margin-bottom: .5rem; }
 .dsf-location span { color: var(--muted); }
 
+.dsf-references { max-width: 50rem; }
+.dsf-references [role=status] { color: var(--muted); font-size: .94rem; }
+.dsf-references h3 { margin: .65rem 0 .3rem; font-size: 1rem; font-weight: 500; color: var(--muted); }
+.dsf-references .m2m-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
+    list-style: none;
+    padding: 0;
+    margin: 0 0 .75rem;
+    font-size: .875rem;
+}
+.dsf-references li { min-width: 0; max-width: 100%; }
+.dsf-references a.m2m-item:is(:link, :visited) {
+    display: inline-block;
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: .12rem .6rem;
+    border: 1px solid var(--m2m-rule, #c5d9f2);
+    border-radius: 1rem;
+    background: var(--m2m-paper, #eef5fd);
+    color: var(--m2m-ink, #1e4f8f);
+    font-size: inherit;
+    line-height: 1.5;
+    white-space: normal;
+    text-decoration: none;
+    font-variant-numeric: tabular-nums;
+}
+.dsf-references .m2m-item span {
+    border-left: 1px solid var(--m2m-rule, #c5d9f2);
+    margin-left: .2rem;
+    padding-left: .45rem;
+    font-weight: 500;
+}
+.dsf-references a.m2m-item:is(:hover, :focus-visible) { background: #dbe9fb; text-decoration: underline; }
+@media (max-width: 576px) {
+    .dsf-references a.m2m-item:is(:link, :visited) { padding-block: .32rem; }
+}
+
 .dsf-table-wrap { overflow-x: auto; }
 .files-listing { width: 100%; font-size: 0.92rem; }
 .files-listing td, .files-listing th { padding: 0.5rem; text-align: left; vertical-align: middle; border-bottom: 1px solid #d8e6f5; }

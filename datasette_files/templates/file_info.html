@@ -5,6 +5,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'files.css') }}">
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'folders.js') }}"></script>
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'references.js') }}"></script>
 {% endblock %}
 
 {% block content %}
@@ -74,6 +75,13 @@
 {% endif %}
 
 <p><a href="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}">Download {{ file.filename }}</a></p>
+
+<section class="dsf-references" aria-labelledby="dsf-references-title">
+    <h2 id="dsf-references-title">Referenced by</h2>
+    <div class="dsf-reference-tables"></div>
+    <p role="status"><a href="{{ urls.path('/-/files/' ~ file.id ~ '/references.json') }}">View references as JSON</a></p>
+    <button type="button" class="dsf-button" hidden>Retry</button>
+</section>
 
 <h2>Search text</h2>
 
