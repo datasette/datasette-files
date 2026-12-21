@@ -390,6 +390,14 @@ CREATE TABLE IF NOT EXISTS datasette_files (
     UNIQUE(source_id, path)
 );
 
+CREATE TABLE IF NOT EXISTS datasette_files_row_mappings (
+    actor_id TEXT NOT NULL,
+    database_name TEXT NOT NULL,
+    table_name TEXT NOT NULL,
+    mappings TEXT NOT NULL,
+    PRIMARY KEY (actor_id, database_name, table_name)
+);
+
 CREATE TABLE IF NOT EXISTS _datasette_files_imports (
     id INTEGER PRIMARY KEY,
     file_id TEXT NOT NULL,

@@ -41,6 +41,15 @@ dialog#dsf-create-rows {
 }
 #dsf-create-rows .dsf-target { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .65rem; }
 #dsf-create-rows .dsf-target :is(input, select) { margin-top: .25rem; }
+#dsf-reset-mappings {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    font: inherit;
+    cursor: pointer;
+}
 #dsf-create-rows .dsf-map-head, #dsf-create-rows .dsf-map {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2rem;

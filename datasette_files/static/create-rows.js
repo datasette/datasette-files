@@ -238,24 +238,47 @@ function addMapping(key, column) {
   return row;
 }
 
-function changeTable() {
+function changeTable(useSuggestions = true) {
   const existing = existingTable();
   tableName.disabled = tableName.parentElement.hidden = !!existing;
   const hint = find("#dsf-rows-target-note");
+  const reset = find("#dsf-reset-mappings");
+  reset.hidden = true;
   mappings.replaceChildren();
+  const suggestions = useSuggestions ? (existing?.mappings || []) : [];
+  const previousFile = suggestions.find(pair => pair.key === "file_id");
   const file = existing?.columns.find(column => column.file && column.required) ||
+    existing?.columns.find(column => column.file && column.name === previousFile?.column) ||
     existing?.columns.find(column => column.file);
   addMapping("file_id", file);
   if (!existing) {
     hint.textContent = "Each file becomes one row with an automatic integer primary key named id.";
     if (fields.has("filename")) addMapping("filename");
   } else {
-    hint.textContent = "Columns marked * require a value." +
-      (existing.can_alter ? " You can also add new columns." : "");
+    const used = new Set();
+    const mapped = new Set();
+    for (const pair of suggestions) {
+      if (pair.key === "file_id") continue;
+      const column = existing.columns.find(c => c.name === pair.column);
+      if (!column || column.file || (pair.key !== "constant" && !fields.has(pair.key))) continue;
+      addMapping(pair.key, column);
+      used.add(pair.key);
+      mapped.add(column.name);
+    }
+    const notes = [];
+    if (mapped.size || (previousFile && existing.mapping_source === "saved")) {
+      notes.push(existing.mapping_source === "saved" ?
+        "Using your last mappings for this table." : "Suggested mappings match the column names.");
+      if (used.has("constant")) notes.push("Enter new values for constants.");
+      reset.hidden = false;
+    }
+    if (existing.columns.some(c => c.required)) notes.push("Columns marked * require a value.");
+    if (existing.can_alter) notes.push("You can also add new columns.");
+    hint.textContent = notes.join(" ");
     for (const column of existing.columns) {
-      if (!column.required || column.file) continue;
+      if (!column.required || column.file || mapped.has(column.name)) continue;
       const match = fields.get(column.name);
-      addMapping(match && !match.extractor && match.key !== "file_id" ? match.key : "", column);
+      addMapping(match && !match.extractor && !used.has(match.key) && match.key !== "file_id" ? match.key : "", column);
     }
   }
   updateConsent();
@@ -368,7 +391,11 @@ function configure() {
 }
 
 database.addEventListener("change", changeDatabase);
-table.addEventListener("change", changeTable);
+table.addEventListener("change", () => changeTable());
+find("#dsf-reset-mappings").addEventListener("click", () => {
+  changeTable(false);
+  mappings.querySelector("select")?.focus();
+});
 inputs.add.addEventListener("change", () => {
   if (!inputs.add.value) return;
   const row = addMapping(inputs.add.value);

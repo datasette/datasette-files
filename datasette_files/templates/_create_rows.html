@@ -14,7 +14,10 @@
                     <label>Table<select name="table" required></select></label>
                     <label>New table name<input name="new_table" required autocomplete="off"></label>
                 </div>
-                <p class="dsf-hint" id="dsf-rows-target-note"></p>
+                <p class="dsf-hint">
+                    <span id="dsf-rows-target-note"></span>
+                    <button type="button" id="dsf-reset-mappings" hidden>Start over</button>
+                </p>
                 <h3>Columns</h3>
                 <div class="dsf-map-head" aria-hidden="true">
                     <span>File field</span><span>Table column</span>

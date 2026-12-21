@@ -1,6 +1,7 @@
 """Turn an authorized snapshot of a file selection into typed table rows."""
 
 import json
+import sqlite3
 from contextlib import contextmanager
 
 from datasette import Forbidden, Response
@@ -52,6 +53,70 @@ async def _fields(ds):
         key = IMAGE_FIELDS.get(field["key"], field["key"])
         fields[key] = {**field, "key": key}
     return fields
+
+
+async def _remember(ds, actor, target, mappings):
+    actor_id = (actor or {}).get("id")
+    if actor_id in (None, ""):
+        return
+    # Store just the correspondence. A constant can include private information
+    # and permission to run an external extractor applies only to this import.
+    pairs = [{"key": m["key"], "column": m["column"]} for m in mappings]
+    await ds.get_internal_database().execute_write(
+        """INSERT INTO datasette_files_row_mappings
+            (actor_id, database_name, table_name, mappings) VALUES (?, ?, ?, ?)
+            ON CONFLICT(actor_id, database_name, table_name) DO UPDATE
+            SET mappings = excluded.mappings""",
+        [str(actor_id), target["database"], target["table"], json.dumps(pairs)],
+    )
+
+
+async def _suggestions(ds, actor, fields):
+    choices = await destinations(ds, actor)
+    actor_id = (actor or {}).get("id")
+    saved = {}
+    if actor_id not in (None, ""):
+        results = await ds.get_internal_database().execute(
+            """SELECT database_name, table_name, mappings
+            FROM datasette_files_row_mappings WHERE actor_id = ?""",
+            [str(actor_id)],
+        )
+        saved = {(db, table): data for db, table, data in results.rows}
+    for db in choices:
+        for table in db["tables"]:
+            columns = {c["name"]: c for c in table["columns"]}
+            previous = saved.get((db["name"], table["name"]))
+            if previous:
+                # Never silently recreate an old column or remap a file as text.
+                pairs = []
+                for pair in json.loads(previous):
+                    key = pair["key"]
+                    column = columns.get(pair["column"])
+                    if (
+                        column
+                        and column["file"] == (key == "file_id")
+                        and (key == "constant" or key in fields)
+                    ):
+                        pairs.append(pair)
+                table.update(mapping_source="saved", mappings=pairs)
+                continue
+
+            # Tables populated before history was available often still have
+            # the default column names. Only infer built-in, local fields.
+            file = next((c for c in columns.values() if c["file"]), None)
+            pairs = [{"key": "file_id", "column": file["name"]}] if file else []
+            for name, column in columns.items():
+                key = name.lower()
+                if (
+                    not column["file"]
+                    and not column["pk"]
+                    and key != "file_id"
+                    and key in fields
+                    and fields[key].get("extractor") in (None, "exif")
+                ):
+                    pairs.append({"key": key, "column": name})
+            table.update(mapping_source="suggested", mappings=pairs)
+    return choices
 
 
 def _ids(value):
@@ -188,7 +253,7 @@ async def _handle(ds, actor, operation, body):
         return dict(
             ids=ids,
             fields=list(fields.values()),
-            destinations=await destinations(ds, actor),
+            destinations=await _suggestions(ds, actor, fields),
         )
 
     ids = _ids(body.get("ids"))
@@ -258,6 +323,12 @@ async def _handle(ds, actor, operation, body):
         ]
     if result.get("warning"):
         warnings.append(result.pop("warning"))
+    if not preview and result["inserted"]:
+        try:
+            await _remember(ds, actor, target, mappings)
+        except sqlite3.Error:
+            # The destination database has already committed.
+            warnings.append("Rows saved, but these mappings could not be remembered.")
     result["warnings"] = warnings
     return result
 
