@@ -86,9 +86,8 @@
 .dsf-new { margin-top: .5rem; width: 100%; }
 .dsf-dialog form { min-height: 0; display: flex; flex-direction: column; }
 .dsf-dialog input, .dsf-dialog select { display: block; width: 100%; margin-top: .35rem; }
-.dsf-folder-id, .dsf-dialog .message-error, .dsf-dialog .message-warning { margin: 1rem 0 0; }
-.dsf-folder-id, .dsf-count, .dsf-sources { color: var(--muted); font-size: .92rem; }
-.dsf-folder-id code { user-select: all; }
+.dsf-dialog .message-error, .dsf-dialog .message-warning { margin: 1rem 0 0; }
+.dsf-count, .dsf-sources { color: var(--muted); font-size: .92rem; }
 .dsf-sources { margin-top: 2rem; }
 .dsf-sources summary { cursor: pointer; }
 .dsf-sources a { display: inline-block; margin-right: 1rem; }

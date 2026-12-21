@@ -85,6 +85,11 @@ async def test_folder_lifecycle_and_move(ds):
     assert (await post(ds, rename, BOB, name="Mine")).status_code == 403
     renamed = await post(ds, rename, name="Herons")
     assert renamed.json()["folder"] == {"id": folder, "name": "Herons"}
+    for folder_id in (personal, folder):
+        page = await get(ds, f"/-/files?folder_id={folder_id}")
+        assert 'data-open="dsf-create"' in page.text
+        assert "Folder settings" not in page.text
+        assert "dsf-settings" not in page.text
 
     prepared = await post(ds, PREPARE, filename="birds.csv", content_type="text/csv")
     upload = prepared.json()

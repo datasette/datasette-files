@@ -40,25 +40,12 @@
             </nav>
             {% if can_create %}
             <button type="button" class="dsf-button dsf-new" data-open="dsf-create"><span aria-hidden="true">＋</span> New folder</button>
-            {% set dialog_id = 'dsf-create' %}
-            {% set dialog_title = 'New folder' %}
-            {% set action_url = urls.path('/-/files/folders/-/create') %}
-            {% set submit_label = 'Create folder' %}
             {% include "_folder_dialog.html" %}
             {% endif %}
         </aside>
         <div class="dsf-main">
             <div class="dsf-bar">
                 <h2>{{ selected_folder.name if selected_folder else "All files" }}</h2>
-                {% if selected_folder %}
-                <button type="button" class="dsf-button" data-open="dsf-settings">Folder settings</button>
-                {% set dialog_id = 'dsf-settings' %}
-                {% set dialog_title = 'Folder settings' %}
-                {% set action_url = urls.path('/-/files/folders/' ~ selected_folder.id ~ '/-/rename') %}
-                {% set submit_label = 'Rename folder' %}
-                {% set editing = selected_folder %}
-                {% include "_folder_dialog.html" %}
-                {% endif %}
             </div>
 
             {% set may_upload = selected_folder.can_upload if selected_folder else folders|selectattr('can_upload')|list %}

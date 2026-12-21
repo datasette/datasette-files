@@ -25,7 +25,7 @@ To install a published version into an existing Datasette environment, use `data
 
 Each file belongs to one folder. **All files** shows everything you can view. **My Files** is your personal folder, created on first use if you can create folders. Uploads go there by default, or to the folder selected in **Upload to**.
 
-Use **New folder** to create a folder. Open **Folder settings** to copy its ID or rename it. Folder IDs stay the same when you rename a folder. Folders cannot be nested, and My Files cannot be renamed.
+Use **New folder** to create a folder. Open a folder to see its `folder_id` in the URL. You can rename ordinary folders through the API without changing their IDs. Folders cannot be nested, and My Files cannot be renamed.
 
 Open a file and choose **Move to folder** to change its location. Anyone relying on access through the old folder can lose access, and people with permission to view files in the new folder can gain it. The file keeps its `df-…` ID, URLs, owner and storage location. Links from table rows keep working for users who can still view the file.
 
@@ -117,7 +117,7 @@ The quick start uses Datasette's root actor. For other users, grant `files-creat
 - Uploads without an actor ID require an explicit destination and permission to add files there. They have no implicit owner.
 - My Files is visible only to its owner by default. Root access, broader grants and Datasette restrictions still apply. Knowing a file ID or seeing it in a table gives no additional access.
 
-In this `datasette.yaml` example, Alice can create folders, Bob can browse and contribute to one folder, and Carol can view a single file. Substitute IDs from **Folder settings** and the file detail page.
+In this `datasette.yaml` example, Alice can create folders, Bob can browse and contribute to one folder, and Carol can view a single file. Substitute the folder ID from the folder URL and the file ID from the file detail page.
 
 ```yaml
 permissions:
