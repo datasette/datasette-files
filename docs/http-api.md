@@ -32,7 +32,7 @@ Send up to 10,000 file IDs to `POST /-/files/-/move/prepare`. You can also selec
 {"selection": {"ids": ["df-…first", "df-…second"]}}
 ```
 
-The response includes the selected `ids`, a signed `snapshot`, a `sample` of up to five files and the available `destinations`. Each destination includes its `id`, `name` and the number of selected files `already_here`. Choose a destination and send its ID with the returned `ids` and `snapshot` to `POST /-/files/-/move`.
+The response includes the selected `ids`, a signed `snapshot`, a `sample` of up to five files and the available `destinations`. Each sample includes the file's `id`, `filename` and `has_thumbnail`, which indicates whether a generated preview is already cached. Each destination includes its `id`, `name` and the number of selected files `already_here`. Choose a destination and send its ID with the returned `ids` and `snapshot` to `POST /-/files/-/move`.
 
 ```json
 {"ids": ["df-…first", "df-…second"], "snapshot": "…", "folder_id": "folder-…destination"}

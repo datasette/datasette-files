@@ -34,7 +34,14 @@
       moveSelection = JSON.parse(body).selection;
       return Response.json({
         ids: moveSelection.ids || ["file-0", "file-6", "file-7"],
-        snapshot: "prepared", sample: [],
+        snapshot: "prepared",
+        sample: moveSelection.all ? [
+          { id: "file-0", filename: "bird.jpg", has_thumbnail: true },
+          { id: "file-6", filename: "lake.jpg", has_thumbnail: true },
+        ] : [
+          { id: "file-0", filename: "bird.jpg", has_thumbnail: true },
+          { id: "file-2", filename: "birds <1>.csv", has_thumbnail: false },
+        ],
         destinations: [{ id: "archive", name: "Archive", already_here: 1 }],
       });
     }
@@ -68,6 +75,9 @@
   button("move").click();
   await nextFrame();
   check("Move uses the same selection", dialog.open && moveSelection.ids.join() === selection.ids.join());
+  const sample = dialog.querySelector(".dsf-move-sample");
+  check("Mixed previews show names in selection order", [...sample.querySelectorAll("bdi")].map(el => el.textContent).join() === "bird.jpg,birds <1>.csv");
+  check("Count the remaining files", sample.querySelector("span").textContent === "+1");
   check("Choose a destination before moving", submit.disabled && !folder.value);
   folder.value = "archive";
   folder.dispatchEvent(new Event("change"));
@@ -88,6 +98,7 @@
   button("move").click();
   await nextFrame();
   check("Move uses all matches with exclusions", JSON.stringify(moveSelection) === JSON.stringify(selection));
+  check("Reopening with photos restores the thumbnail strip", !sample.classList.contains("dsf-move-list") && !sample.querySelector("bdi") && sample.querySelector("img").alt === "bird.jpg");
   button("close").click();
   button("clear").click();
   check("Clear resets both actions", button("move").disabled && button("create").disabled && !button("page").checked);

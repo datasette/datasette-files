@@ -20,12 +20,21 @@ export function setupBulkMove(trigger, selection, clearSelection) {
   let prepared, pending;
 
   function showSample({ ids, sample: files }) {
+    // Keep the order of mixed selections and give every icon a visible name.
+    const showNames = files.some(file => !file.has_thumbnail);
     sample.replaceChildren();
+    sample.classList.toggle("dsf-move-list", showNames);
     for (const { id, filename } of files) {
       const img = new Image();
-      img.alt = img.title = filename;
+      img.alt = showNames ? "" : filename;
+      img.title = filename;
       img.src = filesUrl + "/" + encodeURIComponent(id) + "/thumbnail";
       sample.append(img);
+      if (showNames) {
+        const name = document.createElement("bdi");
+        name.textContent = filename;
+        sample.append(name);
+      }
     }
     if (ids.length > files.length) {
       const more = document.createElement("span");

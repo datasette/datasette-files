@@ -22,6 +22,26 @@ def _snapshot(ds, actor, origins):
     return ds.sign(hashlib.sha256(payload.encode()).hexdigest(), "files-bulk-move")
 
 
+def _sample(conn, ds, ids):
+    # Use the existing thumbnail cache so opening the dialog never waits for
+    # a preview generator. A file type alone cannot tell us if it succeeded.
+    from . import _thumbnail_cache_key, _thumbnail_state
+
+    state = _thumbnail_state(ds)
+    rows = conn.execute(
+        """SELECT f.id, f.filename, t.file_id AS thumbnail
+           FROM json_each(?) selected
+           JOIN datasette_files f ON f.id = selected.value
+           LEFT JOIN datasette_files_thumbnails t ON t.file_id = f.id AND t.cache_key = ?
+           ORDER BY selected.key""",
+        [json.dumps(ids[:5]), _thumbnail_cache_key(state.settings, state.generators)],
+    )
+    return [
+        {"id": fid, "filename": name, "has_thumbnail": thumb is not None}
+        for fid, name, thumb in rows
+    ]
+
+
 async def _move(ds, actor, body, prepare):
     db = ds.get_internal_database()
     if prepare:
@@ -42,7 +62,7 @@ async def _move(ds, actor, body, prepare):
 
     def checked_files(conn):
         rows = conn.execute(
-            """SELECT id, folder_id, filename FROM datasette_files
+            """SELECT id, folder_id FROM datasette_files
                WHERE id IN (SELECT value FROM json_each(?))""",
             [encoded],
         ).fetchall()
@@ -60,17 +80,17 @@ async def _move(ds, actor, body, prepare):
                 raise Forbidden(
                     "You need permission to view and move every selected file."
                 )
-        return rows, origins, token
+        sample = _sample(conn, ds, ids) if prepare else None
+        return sample, origins, token
 
     if prepare:
-        rows, origins, token = await db.execute_fn(checked_files)
-        names = {row["id"]: row["filename"] for row in rows}
+        sample, origins, token = await db.execute_fn(checked_files)
         counts = Counter(origins.values())
         context = await folder_context(ds, actor)
         return {
             "ids": ids,
             "snapshot": token,
-            "sample": [{"id": fid, "filename": names[fid]} for fid in ids[:5]],
+            "sample": sample,
             "destinations": [
                 {"id": f["id"], "name": f["name"], "already_here": counts[f["id"]]}
                 for f in context["folders"]

@@ -115,6 +115,16 @@
     white-space: nowrap;
     padding-inline: .25rem;
 }
+.dsf-move-list {
+    display: grid;
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: .25rem .75rem;
+    font-size: .94rem;
+    line-height: 1.35;
+}
+.dsf-move-list img { width: 100%; background: transparent; }
+.dsf-move-list bdi { overflow-wrap: anywhere; }
+.dsf-move-list span { grid-column: 1 / -1; }
 #dsf-already-here { color: #516278; font-size: .86rem; margin: .5rem 0 0; }
 #dsf-access-note {
     display: flex;
