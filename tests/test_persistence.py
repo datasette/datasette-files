@@ -89,6 +89,8 @@ async def test_temporary_catalog_disables_writes_for_all_backends(
             "upload/disk/-/upload",
             "upload/disk/-/complete",
             "df-1/-/move",
+            "-/move/prepare",
+            "-/move",
             "df-1/-/delete",
             "df-1/-/update",
             "import/df-1",

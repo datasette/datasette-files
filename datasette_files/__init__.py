@@ -25,6 +25,7 @@ from .base import (
     StorageCapabilities as StorageCapabilities,
     ThumbnailGenerationError,
 )
+from .bulk_move import bulk_move
 from .create_rows import rows_api
 from .filesystem import FilesystemStorage
 
@@ -1268,6 +1269,7 @@ def register_routes():
         (r"^/-/files/folders\.json$", folders_json),
         (r"^/-/files/folders/-/create$", folder_mutation),
         (r"^/-/files/folders/(?P<folder_id>[^/]+)/-/rename$", folder_mutation),
+        (r"^/-/files/-/move(?:/(?P<prepare>prepare))?$", bulk_move),
         (r"^/-/files/(?P<file_id>df-[a-z0-9]+)/-/move$", file_move),
         (r"^/-/files/upload/-/prepare$", upload_prepare),
         # Source-specific upload API (prepare/upload/complete)

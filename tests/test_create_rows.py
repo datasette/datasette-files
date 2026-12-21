@@ -384,7 +384,7 @@ async def test_invalid_requests_never_write(ds, calls, monkeypatch):
         {"mappings": [PHOTO, {"key": "constant", "column": "v", "value": "x" * 4097}]},
     ):
         await api(ds, "create", status=400, **dict(body, **invalid))
-    monkeypatch.setattr(create_rows, "MAX_FILES", 1)
+    monkeypatch.setattr("datasette_files.selection.MAX_FILES", 1)
     await api(ds, "prepare", status=400, selection={"ids": [file.id, other.id]})
     await api(ds, "prepare", status=400, selection={"all": True})
     assert not calls

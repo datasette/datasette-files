@@ -7,12 +7,12 @@ from contextlib import contextmanager
 from datasette import Forbidden, Response
 from datasette import permissions
 
-from .library import FILE_ID_RE, _visible_files, json_body, mapped_table, post_only
+from .library import json_body, mapped_table, post_only
 from .metadata import extract_metadata, metadata_fields
 from .row_destinations import destinations, write_rows
 from .row_mappings import remember_mappings, saved_pairs
+from .selection import file_ids, selection_ids
 
-MAX_FILES = 10_000
 PREVIEW_SIZE = 5
 
 FILE_FIELDS = (
@@ -87,34 +87,6 @@ async def _suggestions(ds, actor, fields):
                     pairs.append({"key": key, "column": name})
             table.update(mapping_source="suggested", mappings=pairs)
     return choices
-
-
-def _ids(value):
-    if not isinstance(value, list) or any(
-        not isinstance(fid, str) or not FILE_ID_RE.fullmatch(fid) for fid in value
-    ):
-        raise ValueError("Invalid file selection.")
-    if len(value) > MAX_FILES:
-        raise ValueError(f"Select up to {MAX_FILES:,} files at a time.")
-    return list(dict.fromkeys(value))
-
-
-async def _selection(ds, actor, selection):
-    if not isinstance(selection, dict):
-        raise ValueError("Choose files to add.")
-    if selection.get("all") is not True:
-        return _ids(selection.get("ids"))
-    filters = {}
-    for name in ("q", "folder_id", "source", "batch_id"):
-        value = selection.get(name, "")
-        if not isinstance(value, str):
-            raise ValueError("Invalid file filter.")
-        filters[name] = value.strip()
-    excluded = set(_ids(selection.get("exclude_ids", [])))
-    ids, _, _ = await _visible_files(
-        ds, actor, **filters, ids_only_limit=MAX_FILES + len(excluded) + 1
-    )
-    return _ids([fid for fid in ids if fid not in excluded])
 
 
 async def _files(ds, actor, ids, action="files-view"):
@@ -246,7 +218,7 @@ async def _handle(ds, actor, operation, body):
     if operation == "mapping":
         return await _table_mapping(ds, actor, target, fields)
     if operation == "prepare":
-        ids = await _selection(ds, actor, body.get("selection"))
+        ids = await selection_ids(ds, actor, body.get("selection"))
         await _files(ds, actor, ids)
         return dict(
             ids=ids,
@@ -254,7 +226,7 @@ async def _handle(ds, actor, operation, body):
             destinations=await _suggestions(ds, actor, fields),
         )
 
-    ids = _ids(body.get("ids"))
+    ids = file_ids(body.get("ids"))
     files = await _files(ds, actor, ids)
     external = body.get("external")
     if operation == "metadata":

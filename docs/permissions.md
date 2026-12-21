@@ -39,6 +39,8 @@ plugins:
 
 Grant both `files-view-folder` and `files-view` to let someone browse a folder and see its files. A file action under `folder_permissions` applies while a file belongs to that folder. A grant under `file_permissions` follows the file if it moves. Carol can open the file without seeing its folder name or the other files.
 
+Moving a selection requires `files-view` and `files-move` on every selected file, plus `files-view-folder` and `files-add-to-folder` on the destination. If any check fails, all files stay where they are.
+
 An explicit `false` denies the action at that scope. A file-specific rule takes precedence over a folder rule, so a folder-level denial alone does not revoke the file owner's rights. An actor who does not match an allow rule can still receive access through other grants.
 
 ## Adding files to a table

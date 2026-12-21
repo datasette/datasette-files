@@ -24,6 +24,22 @@ Move a file with `POST /-/files/{file_id}/-/move`. Fetch `/-/files/{file_id}.jso
 {"folder_id": "folder-…destination", "expected_folder_id": "folder-…current"}
 ```
 
+### Moving multiple files
+
+Send up to 10,000 file IDs to `POST /-/files/-/move/prepare`. You can also select all matches using the [same filters and exclusions as Create rows](#creating-rows-through-the-api).
+
+```json
+{"selection": {"ids": ["df-…first", "df-…second"]}}
+```
+
+The response includes the selected `ids`, a signed `snapshot`, a `sample` of up to five files and the available `destinations`. Each destination includes its `id`, `name` and the number of selected files `already_here`. Choose a destination and send its ID with the returned `ids` and `snapshot` to `POST /-/files/-/move`.
+
+```json
+{"ids": ["df-…first", "df-…second"], "snapshot": "…", "folder_id": "folder-…destination"}
+```
+
+The response counts files `moved` and those left `unchanged` because they were already in the destination. Files rechecks permissions before moving anything. If a selected file has moved or been deleted since preparation, the request returns `409 Conflict` and moves nothing. Prepare a fresh selection before retrying.
+
 ## Uploading files
 
 The browser and file picker use a three-step upload. Use the same actor and Datasette instance for all three requests. Upload tokens expire after one hour. Files rechecks permission before publishing the file.
@@ -141,6 +157,8 @@ Fetch several files with `GET /-/files/batch.json?id=df-…&id=df-…`. The resp
 | `POST` | `/-/files/folders/-/create` | Create a folder |
 | `POST` | `/-/files/folders/{folder_id}/-/rename` | Rename an ordinary folder |
 | `POST` | `/-/files/{file_id}/-/move` | Move a file |
+| `POST` | `/-/files/-/move/prepare` | Check a selection and list destination folders |
+| `POST` | `/-/files/-/move` | Move the prepared selection in one transaction |
 | `GET` | `/-/files/source/{source_slug}` | Legacy source listing (HTML) |
 | `GET` | `/-/files/search` | Search files (HTML) |
 | `GET` | `/-/files/search.json?q=&folder_id=&source=&batch_id=&_next=` | Search files with keyset pagination (JSON) |
