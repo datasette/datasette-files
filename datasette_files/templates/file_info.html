@@ -22,7 +22,7 @@
 {% set destinations = folders|selectattr('can_upload')|rejectattr('id', 'equalto', file.folder_id|default(''))|list %}
 {% if can_move and destinations %}
 <button type="button" class="dsf-button" data-open="dsf-move">Move to folder</button>
-<dialog class="datasette-modal dsf-dialog" id="dsf-move" aria-labelledby="dsf-move-title">
+<datasette-modal><dialog class="datasette-modal dsf-dialog" id="dsf-move" aria-labelledby="dsf-move-title" aria-describedby="dsf-move-warning">
     <form action="{{ urls.path('/-/files/' ~ file.id ~ '/-/move') }}" method="post" data-index="{{ index_url }}" data-expected="{{ expected_folder_id|tojson|forceescape }}">
         <div class="modal-header">
             <h2 class="modal-title" id="dsf-move-title">Move to folder</h2>
@@ -37,7 +37,7 @@
                     {% endfor %}
                 </select>
             </label>
-            <p class="message-warning">People who can view files in <strong data-folder-name>the destination folder</strong> may gain access. People who rely on the current folder for access may lose it.</p>
+            <p id="dsf-move-warning" class="message-warning">People who can view files in <strong data-folder-name>the destination folder</strong> may gain access. People who rely on the current folder for access may lose it.</p>
             <p class="message-error" role="alert" hidden></p>
         </div>
         <div class="modal-footer">
@@ -45,7 +45,7 @@
             <button type="submit" class="modal-btn modal-btn-primary">Move file</button>
         </div>
     </form>
-</dialog>
+</dialog></datasette-modal>
 {% endif %}
 </div>
 
