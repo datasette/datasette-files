@@ -17,14 +17,19 @@
   <script type="module">
     // --- Mock fetch ---
     const MOCK_FILES = [
-      { id: "df-abc", filename: "photo.jpg", size: 204800, source_slug: "uploads" },
-      { id: "df-def", filename: "report.pdf", size: 1048576, source_slug: "docs" },
+      { id: "df-abc", filename: "photo.jpg", size: 204800, folder_id: "folder-1", folder_name: "My Files" },
+      { id: "df-def", filename: "report.pdf", size: 1048576, folder_id: "folder-2", folder_name: "Reports" },
     ];
-    const MOCK_SOURCES = {
-      sources: [
-        { slug: "uploads", capabilities: { can_upload: true } },
-        { slug: "readonly", capabilities: { can_upload: false } },
+    const MOCK_FOLDERS = {
+      folders: [
+        { id: "folder-1", name: "My Files", can_upload: true, is_personal: true },
+        { id: "folder-2", name: "Reports", can_upload: false },
+        { id: "folder-3", name: "Photos", can_upload: true },
       ],
+      personal_folder_id: "folder-1",
+      upload_sources: ["internal"],
+      default_source: "internal",
+      warning: "Uploads will disappear when Datasette stops.",
     };
 
     const _realFetch = window.fetch;
@@ -33,16 +38,18 @@
       if (urlStr.includes("/-/files/search.json")) {
         const params = new URL(urlStr, "http://localhost").searchParams;
         const q = params.get("q") || "";
-        const files = q
-          ? MOCK_FILES.filter((f) => f.filename.toLowerCase().includes(q.toLowerCase()))
-          : MOCK_FILES;
+        const folder = params.get("folder_id");
+        const files = MOCK_FILES.filter(f =>
+          (!q || f.id === q || f.filename.toLowerCase().includes(q.toLowerCase())) &&
+          (!folder || f.folder_id === folder)
+        );
         return new Response(JSON.stringify({ files }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (urlStr.includes("/-/files/sources.json")) {
-        return new Response(JSON.stringify(MOCK_SOURCES), {
+      if (urlStr.includes("/-/files/folders.json")) {
+        return new Response(JSON.stringify(MOCK_FOLDERS), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -223,23 +230,62 @@
       document.body.removeEventListener("file-selected", handler);
     }
 
-    // ===== Test 8: upload section loads sources =====
-    async function testUploadSourcesLoaded() {
+    async function testUploadDestinations() {
       const promise = openFilePicker({ column: "file" });
       const picker = document.querySelector("datasette-file-picker");
+      await waitFor(picker, ".upload-section:not([hidden])");
+      const root = picker.shadowRoot;
+      const folder = root.querySelector(".folder-select");
+      assert(folder.value === "folder-1", "defaults to My Files");
+      assert(!folder.querySelector('[value="folder-2"]'), "read-only folder excluded from upload destinations");
+      assert(folder.querySelector('[value="folder-3"]'), "writable folder available for upload");
+      assert(root.querySelector(".source-select").closest("label").hidden, "default storage requires no choice");
+      assert(root.querySelector(".warning").textContent === MOCK_FOLDERS.warning, "temporary storage warning shown");
+      assert(root.querySelector(".results .meta").textContent.includes("My Files"), "result includes the folder name");
+      const filter = root.querySelector(".folder-filter");
+      filter.value = "folder-2";
+      filter.dispatchEvent(new Event("change"));
+      const items = await waitForResults(picker);
+      assert(items.length === 1 && items[0].textContent.includes("report.pdf"), "results filtered by folder");
+      assert(!folder.value, "read-only filter does not guess an upload destination");
+      filter.value = "folder-3";
+      filter.dispatchEvent(new Event("change"));
+      assert(folder.value === "folder-3", "writable filter preselects the matching upload folder");
+      root.querySelector(".close-btn").click();
+      await promise;
+    }
 
-      // Wait for sources to load
-      await delay(100);
-      const select = picker.shadowRoot.querySelector(".source-select");
-      const options = select.querySelectorAll("option");
-      assert(options.length === 1, "only uploadable sources shown (1 of 2)");
-      assert(options[0].value === "uploads", "uploadable source is 'uploads'");
-
-      // Single source hides the select
-      assert(select.style.display === "none", "source select hidden when only one source");
-
+    async function testExplicitChoices() {
+      MOCK_FOLDERS.personal_folder_id = null;
+      MOCK_FOLDERS.default_source = null;
+      MOCK_FOLDERS.upload_sources = ["disk", "archive"];
+      const promise = openFilePicker({ column: "file" });
+      const picker = document.querySelector("datasette-file-picker");
+      await waitFor(picker, ".upload-section:not([hidden])");
+      const folder = picker.shadowRoot.querySelector(".folder-select");
+      const source = picker.shadowRoot.querySelector(".source-select");
+      assert(!folder.value && folder.required, "no default folder requires a choice");
+      assert(!source.value && source.required && !source.disabled, "ambiguous storage requires a choice");
+      assert(source.options.length === 3, "storage selector offers the placeholder and two writable sources");
+      MOCK_FOLDERS.personal_folder_id = "folder-1";
+      MOCK_FOLDERS.default_source = "internal";
+      MOCK_FOLDERS.upload_sources = ["internal"];
       picker.shadowRoot.querySelector(".close-btn").click();
       await promise;
+    }
+
+    async function testExactFileId() {
+      const promise = openFilePicker({ column: "file" });
+      const picker = document.querySelector("datasette-file-picker");
+      await waitForResults(picker);
+      const input = picker.shadowRoot.querySelector(".search");
+      input.value = "df-def";
+      input.dispatchEvent(new Event("input"));
+      await delay(350);
+      const results = await waitForResults(picker);
+      assert(results.length === 1, "pasting a file ID returns one match");
+      results[0].click();
+      assert(await promise === "df-def", "selecting an exact ID returns that ID");
     }
 
     // ===== Test 9: web component is registered =====
@@ -276,7 +322,9 @@
       testNoRemoveWithoutCurrentFile,
       testDialogCancel,
       testFileSelectedEvent,
-      testUploadSourcesLoaded,
+      testUploadDestinations,
+      testExplicitChoices,
+      testExactFileId,
       testCustomElementRegistered,
       testMultipleOpens,
     ];

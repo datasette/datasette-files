@@ -1,3 +1,5 @@
+import { loadFolders, uploadDestination, uploadFile, uploadOptions } from "./files-api.js";
+
 // <datasette-file-upload> web component
 // Drag-and-drop multi-file upload area with progress bars.
 // Uses the prepare/upload/complete API flow.
@@ -22,7 +24,8 @@ const _DEFAULT_STYLE = { badge: '#6B7280', bg: '#F9FAFB', stroke: '#9CA3AF', fol
 const _TEXT_STYLE = { badge: '#6B7280', bg: '#F3F4F6', stroke: '#9CA3AF', fold: '#D1D5DB' };
 
 function _getIconStyle(filename, contentType) {
-  const ext = filename.includes('.') ? filename.split('.').pop().toUpperCase() : '?';
+  const suffix = filename.includes('.') ? filename.split('.').pop().toUpperCase() : '?';
+  const ext = /^[A-Z0-9]{1,8}$/.test(suffix) ? suffix : '?';
   if (contentType === 'text/csv') return { ext: 'CSV', ..._FILE_ICON_STYLES.CSV };
   if (contentType === 'application/pdf') return { ext: 'PDF', ..._FILE_ICON_STYLES.PDF };
   if (contentType === 'application/json') return { ext, ..._FILE_ICON_STYLES.JSON };
@@ -53,12 +56,6 @@ function _formatSize(bytes) {
   return (mb / 1024).toFixed(1) + ' GB';
 }
 
-function _setXhrHeaders(xhr, headers) {
-  for (const [key, value] of Object.entries(headers || {})) {
-    xhr.setRequestHeader(key, value);
-  }
-}
-
 class DatasetteFileUpload extends HTMLElement {
   connectedCallback() {
     this._source = this.getAttribute('source');
@@ -66,11 +63,39 @@ class DatasetteFileUpload extends HTMLElement {
     this._uploading = false;
     this._thumbUrls = new WeakMap(); // file -> cached object URL
     this._render();
+    this._loadDestinations();
+  }
+
+  async _loadDestinations() {
+    this._folder = this.querySelector(".folder-select");
+    this._storage = this.querySelector(".source-select");
+    const notice = this.querySelector(".dsf-notice");
+    const controls = this.querySelector(".dsf-upload-controls");
+    if (this._source) {
+      // Legacy source-specific pages retain their original destination.
+      this.querySelector(".dsf-upload-options").hidden = true;
+      controls.hidden = false;
+      return;
+    }
+    try {
+      const data = await loadFolders();
+      const error = uploadOptions(data, this._folder, this._storage, this.getAttribute("folder-id"));
+      if (error) throw new Error(error);
+      if (!this.hasAttribute("warning-shown") && data.warning) {
+        notice.textContent = data.warning;
+        notice.hidden = false;
+      }
+      controls.hidden = false;
+    } catch (err) {
+      notice.textContent = err.message;
+      notice.hidden = false;
+    }
   }
 
   _render() {
     this.innerHTML = `
       <style>
+        .dsf-upload-controls [hidden] { display: none; }
         .dsf-upload-area {
           border: 2px dashed #CBD5E1;
           border-radius: 8px;
@@ -90,7 +115,11 @@ class DatasetteFileUpload extends HTMLElement {
           font-size: 0.95em;
         }
         .dsf-upload-area .dsf-browse-link {
-          color: #3B82F6;
+          background: transparent;
+          padding: 0;
+          border: none;
+          font: inherit;
+          color: #1a56db;
           text-decoration: underline;
           cursor: pointer;
         }
@@ -181,13 +210,20 @@ class DatasetteFileUpload extends HTMLElement {
           align-items: center;
         }
       </style>
+      <p hidden class="dsf-notice message-warning" role="alert"></p>
+      <div hidden class="dsf-upload-controls">
+      <div class="dsf-upload-options">
+        <label>Upload to <select class="folder-select" name="folder_id"></select></label>
+        <label hidden>Storage <select class="source-select" name="source_slug"></select></label>
+      </div>
       <div class="dsf-upload-area">
-        <p>Drag and drop files here, or <span class="dsf-browse-link">browse</span></p>
+        <p>Drag and drop files here, or <button type="button" class="dsf-browse-link">browse</button></p>
         <input type="file" multiple style="display:none">
       </div>
       <ul class="dsf-file-list"></ul>
       <div class="dsf-upload-actions" style="display:none">
-        <button class="dsf-upload-btn">Upload</button>
+        <button type="button" class="dsf-upload-btn">Upload</button>
+      </div>
       </div>
     `;
 
@@ -314,6 +350,7 @@ class DatasetteFileUpload extends HTMLElement {
       // Remove button (only for pending files)
       if (entry.status === 'pending') {
         const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
         removeBtn.className = 'dsf-file-remove';
         removeBtn.innerHTML = '&times;';
         removeBtn.title = 'Remove';
@@ -341,6 +378,10 @@ class DatasetteFileUpload extends HTMLElement {
   }
 
   async _uploadAll() {
+    const destination = this._source ? {} : uploadDestination(this._folder, this._storage);
+    if (!destination) return;
+    const chooseStorage = !this._storage.disabled;
+    this._folder.disabled = this._storage.disabled = true;
     this._uploading = true;
     const pending = this._files.filter(f => f.status === 'pending');
     this._renderFileList();
@@ -351,80 +392,14 @@ class DatasetteFileUpload extends HTMLElement {
       this._renderFileList();
 
       try {
-        // Step 1: Prepare
         entry.progress = 10;
-        this._renderFileList();
-
-        const prepResp = await fetch(`/-/files/upload/${this._source}/-/prepare`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            filename: entry.file.name,
-            content_type: entry.file.type || 'application/octet-stream',
-            size: entry.file.size,
-          }),
-        });
-        if (!prepResp.ok) {
-          const errData = await prepResp.json().catch(() => null);
-          throw new Error(errData?.errors?.[0] || `Prepare failed (${prepResp.status})`);
-        }
-        const prepData = await prepResp.json();
-        entry.progress = 20;
-        this._renderFileList();
-
-        // Step 2: Upload file bytes using XHR for progress tracking
-        await new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          xhr.open('POST', prepData.upload_url);
-          _setXhrHeaders(xhr, prepData.upload_headers);
-
-          xhr.upload.addEventListener('progress', (e) => {
-            if (e.lengthComputable) {
-              entry.progress = 20 + Math.round((e.loaded / e.total) * 60);
-              this._renderFileList();
-            }
-          });
-
-          xhr.addEventListener('load', () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
-              resolve();
-            } else {
-              reject(new Error(`Upload failed (${xhr.status})`));
-            }
-          });
-          xhr.addEventListener('error', () => reject(new Error('Network error')));
-
-          const formData = new FormData();
-          // Add upload_fields
-          for (const [key, value] of Object.entries(prepData.upload_fields || {})) {
-            formData.append(key, value);
-          }
-          formData.append('file', entry.file);
-          xhr.send(formData);
-        });
-
-        entry.progress = 85;
-        this._renderFileList();
-
-        // Step 3: Complete
-        const completeResp = await fetch(`/-/files/upload/${this._source}/-/complete`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ upload_token: prepData.upload_token }),
-        });
-        if (!completeResp.ok) {
-          const errData = await completeResp.json().catch(() => null);
-          throw new Error(errData?.errors?.[0] || `Complete failed (${completeResp.status})`);
-        }
-        const completeData = await completeResp.json();
-
+        const uploaded = await uploadFile(entry.file, destination, progress => {
+          entry.progress = 20 + Math.round(progress * 65);
+          this._renderFileList();
+        }, this._source);
         entry.status = 'done';
         entry.progress = 100;
-        entry.fileId = completeData.file.id;
+        entry.fileId = uploaded.id;
         this._renderFileList();
 
       } catch (err) {
@@ -436,6 +411,8 @@ class DatasetteFileUpload extends HTMLElement {
     }
 
     this._uploading = false;
+    this._folder.disabled = false;
+    this._storage.disabled = !chooseStorage;
     this._renderFileList();
 
     // If all done, reload after a short delay to show updated file list

@@ -1,3 +1,5 @@
+import { filesUrl, loadFolders, uploadDestination, uploadFile, uploadOptions } from "./files-api.js";
+
 // <datasette-file-picker> web component
 // Modal dialog for searching and selecting files, with optional upload.
 // Dispatches "file-selected" event with detail.fileId.
@@ -115,6 +117,13 @@ const PICKER_STYLES = `
     overflow-y: auto;
     padding: 16px 24px 20px;
   }
+  [hidden] { display: none !important; }
+  .search-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .search-row select { max-width: 42%; }
   .search {
     box-sizing: border-box;
     width: 100%;
@@ -181,6 +190,7 @@ const PICKER_STYLES = `
     color: var(--muted);
     display: block;
     font-size: 0.78rem;
+    overflow-wrap: anywhere;
   }
   .empty {
     color: var(--muted);
@@ -213,7 +223,20 @@ const PICKER_STYLES = `
     align-items: center;
     margin-top: 8px;
   }
-  .upload-row select {
+  .destination-row {
+    flex-wrap: wrap;
+    font-size: .85rem;
+  }
+  .destination-row label { max-width: 100%; }
+  .destination-row select { max-width: 100%; }
+  .warning {
+    background: #fff5de;
+    border-left: 3px solid #ca8300;
+    padding: 8px 10px;
+    font-size: .85rem;
+    margin: 8px 0;
+  }
+  .upload-row select, .search-row select {
     background: #fff;
     border: 1px solid var(--rule);
     border-radius: 5px;
@@ -349,19 +372,30 @@ class DatasetteFilePicker extends HTMLElement {
           <h3 id="${titleId}">Select file for <em>${_escapeHtml(column)}</em></h3>
         </div>
         <div class="body">
-          <input type="search" class="search" placeholder="Search files..." autofocus>
-          <ul class="results" role="listbox"></ul>
-          <div class="upload-section">
+          <div class="search-row">
+            <input type="search" class="search" placeholder="Search files or paste a file ID…" aria-label="Search files" autofocus>
+            <select class="folder-filter" aria-label="Filter by folder" hidden>
+              <option value="">All folders</option>
+            </select>
+          </div>
+          <ul class="results" role="listbox" aria-label="Files"></ul>
+          <button type="button" hidden class="btn btn-ghost more">Show more</button>
+          <div class="upload-section" hidden>
             <details>
               <summary>Upload a new file</summary>
-              <div class="upload-row">
-                <select class="source-select"></select>
-                <input type="file" class="file-input">
-                <button class="upload-btn">Upload</button>
+              <div class="warning" role="alert" hidden></div>
+              <div class="upload-row destination-row">
+                <label>Upload to <select class="folder-select" name="folder_id"></select></label>
+                <label hidden>Storage <select class="source-select" name="source_slug"></select></label>
               </div>
-              <div class="upload-status"></div>
+              <div class="upload-row">
+                <input type="file" class="file-input" aria-label="File to upload">
+                <button type="button" class="upload-btn">Upload</button>
+              </div>
+              <div class="upload-status" role="status"></div>
             </details>
           </div>
+          <div class="folder-error error" role="alert" hidden></div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost close-btn">Cancel</button>
@@ -372,6 +406,9 @@ class DatasetteFilePicker extends HTMLElement {
     this._dialog = this.shadowRoot.querySelector("dialog");
     this._searchInput = this.shadowRoot.querySelector(".search");
     this._resultsList = this.shadowRoot.querySelector(".results");
+    this._more = this.shadowRoot.querySelector(".more");
+    this._folderFilter = this.shadowRoot.querySelector(".folder-filter");
+    this._folderSelect = this.shadowRoot.querySelector(".folder-select");
     this._sourceSelect = this.shadowRoot.querySelector(".source-select");
     this._fileInput = this.shadowRoot.querySelector(".file-input");
     this._uploadBtn = this.shadowRoot.querySelector(".upload-btn");
@@ -400,9 +437,19 @@ class DatasetteFilePicker extends HTMLElement {
       }
     });
 
+    this._more.addEventListener("click", () => this._doSearch(this._searchInput.value.trim(), this._next));
+    this._folderFilter.addEventListener("change", () => {
+      clearTimeout(this._searchTimer);
+      const preferred = this._folderFilter.value || this._personalFolderId;
+      this._folderSelect.value = this._uploadableIds.has(preferred) ? preferred : "";
+      this._doSearch(this._searchInput.value.trim());
+    });
+
     // Search with debounce
     this._searchInput.addEventListener("input", () => {
       clearTimeout(this._searchTimer);
+      this._pendingSearch?.abort();
+      this._more.hidden = true;
       this._searchTimer = setTimeout(() => this._doSearch(this._searchInput.value.trim()), 300);
     });
 
@@ -424,10 +471,11 @@ class DatasetteFilePicker extends HTMLElement {
       requestAnimationFrame(() => this._searchInput.focus());
     }
     this._doSearch("");
-    this._loadSources();
+    this._loadFolders();
   }
 
   disconnectedCallback() {
+    this._pendingSearch?.abort();
     clearTimeout(this._searchTimer);
     if (!this._resolved && this._resolve) {
       this._resolved = true;
@@ -457,25 +505,34 @@ class DatasetteFilePicker extends HTMLElement {
     return this._resultPromise;
   }
 
-  async _doSearch(q) {
+  async _doSearch(q, next) {
+    this._pendingSearch?.abort();
+    this._pendingSearch = new AbortController();
+    const { signal } = this._pendingSearch;
+    this._more.hidden = true;
+    if (!next) this._resultsList.replaceChildren();
     try {
-      const url = q
-        ? `/-/files/search.json?q=${encodeURIComponent(q)}`
-        : `/-/files/search.json`;
-      const resp = await fetch(url);
+      const url = new URL(filesUrl + "/search.json", location.href);
+      if (q) url.searchParams.set("q", q);
+      if (next) url.searchParams.set("_next", next);
+      if (this._folderFilter.value) url.searchParams.set("folder_id", this._folderFilter.value);
+      const resp = await fetch(url, { signal });
       if (!resp.ok) throw new Error(`Search failed: ${resp.status}`);
       const data = await resp.json();
+      if (signal.aborted) return;
       this._renderResults(data.files, q);
+      this._next = data.next;
+      this._more.hidden = !data.next;
     } catch (err) {
+      if (signal.aborted) return;
       this._resultsList.innerHTML = `<li class="empty">Search error: ${_escapeHtml(err.message)}</li>`;
     }
   }
 
   _renderResults(files, q = "") {
     const currentFileId = this.getAttribute("current-file-id") || "";
-    this._resultsList.innerHTML = "";
     if (files.length === 0) {
-      if (q) {
+      if (q || this._folderFilter.value) {
         this._resultsList.innerHTML = '<li class="empty">No files found</li>';
       }
       return;
@@ -492,7 +549,7 @@ class DatasetteFilePicker extends HTMLElement {
       {
         const img = document.createElement("img");
         img.className = "thumb";
-        img.src = `/-/files/${f.id}/thumbnail`;
+        img.src = `${filesUrl}/${encodeURIComponent(f.id)}/thumbnail`;
         img.alt = f.filename;
         img.loading = "lazy";
         img.onerror = () => img.remove();
@@ -511,7 +568,7 @@ class DatasetteFilePicker extends HTMLElement {
       meta.className = "meta";
       const parts = [];
       if (f.size != null) parts.push(_formatSize(f.size));
-      if (f.source_slug) parts.push(f.source_slug);
+      if (f.folder_name) parts.push(f.folder_name);
       meta.textContent = parts.join(" \u00b7 ");
       info.appendChild(meta);
 
@@ -537,28 +594,28 @@ class DatasetteFilePicker extends HTMLElement {
     }
   }
 
-  async _loadSources() {
+  async _loadFolders() {
+    const error = this.shadowRoot.querySelector(".folder-error");
     try {
-      const resp = await fetch("/-/files/sources.json");
-      if (!resp.ok) return;
-      const data = await resp.json();
-      const uploadable = data.sources.filter((s) => s.capabilities.can_upload);
-      if (uploadable.length === 0) {
-        this.shadowRoot.querySelector(".upload-section").style.display = "none";
-        return;
+      const data = await loadFolders();
+      this._personalFolderId = data.personal_folder_id;
+      this._uploadableIds = new Set(data.folders.filter(folder => folder.can_upload).map(folder => folder.id));
+      for (const folder of data.folders) {
+        this._folderFilter.add(new Option(folder.name, folder.id));
       }
-      this._sourceSelect.innerHTML = "";
-      for (const s of uploadable) {
-        const opt = document.createElement("option");
-        opt.value = s.slug;
-        opt.textContent = s.slug;
-        this._sourceSelect.appendChild(opt);
+      this._folderFilter.hidden = !data.folders.length;
+      if (!this._uploadableIds.size) return;
+      const problem = uploadOptions(data, this._folderSelect, this._sourceSelect);
+      if (problem) throw new Error(problem);
+      if (data.warning) {
+        const warning = this.shadowRoot.querySelector(".warning");
+        warning.textContent = data.warning;
+        warning.hidden = false;
       }
-      if (uploadable.length === 1) {
-        this._sourceSelect.style.display = "none";
-      }
-    } catch {
-      this.shadowRoot.querySelector(".upload-section").style.display = "none";
+      this.shadowRoot.querySelector(".upload-section").hidden = false;
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
     }
   }
 
@@ -568,64 +625,18 @@ class DatasetteFilePicker extends HTMLElement {
       this._uploadStatus.innerHTML = '<div class="error">Please select a file</div>';
       return;
     }
-    const source = this._sourceSelect.value;
-    if (!source) return;
-
+    const destination = uploadDestination(this._folderSelect, this._sourceSelect);
+    if (!destination) return;
+    const controls = [this._uploadBtn, this._folderSelect, this._fileInput, this._folderFilter];
+    if (!this._sourceSelect.disabled) controls.push(this._sourceSelect);
+    controls.forEach(control => control.disabled = true);
     this._uploadStatus.innerHTML = '<div class="uploading">Uploading...</div>';
-    this._uploadBtn.disabled = true;
-
     try {
-      // Step 1: Prepare
-      const prepResp = await fetch(`/-/files/upload/${source}/-/prepare`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          filename: file.name,
-          content_type: file.type || "application/octet-stream",
-          size: file.size,
-        }),
-      });
-      if (!prepResp.ok) {
-        const errData = await prepResp.json().catch(() => null);
-        throw new Error(errData?.errors?.[0] || `Prepare failed (${prepResp.status})`);
-      }
-      const prepData = await prepResp.json();
-
-      // Step 2: Upload file bytes
-      const formData = new FormData();
-      for (const [key, value] of Object.entries(prepData.upload_fields || {})) {
-        formData.append(key, value);
-      }
-      formData.append("file", file);
-
-      const uploadResp = await fetch(prepData.upload_url, {
-        method: "POST",
-        headers: prepData.upload_headers || {},
-        body: formData,
-      });
-      if (!uploadResp.ok) {
-        throw new Error(`Upload failed (${uploadResp.status})`);
-      }
-
-      // Step 3: Complete
-      const completeResp = await fetch(`/-/files/upload/${source}/-/complete`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ upload_token: prepData.upload_token }),
-      });
-      if (!completeResp.ok) {
-        const errData = await completeResp.json().catch(() => null);
-        throw new Error(errData?.errors?.[0] || `Complete failed (${completeResp.status})`);
-      }
-      const completeData = await completeResp.json();
-      this._done(completeData.file.id);
+      const uploaded = await uploadFile(file, destination);
+      this._done(uploaded.id);
     } catch (err) {
       this._uploadStatus.innerHTML = `<div class="error">${_escapeHtml(err.message)}</div>`;
-      this._uploadBtn.disabled = false;
+      controls.forEach(control => control.disabled = false);
     }
   }
 }
