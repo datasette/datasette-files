@@ -15,7 +15,7 @@ Run this command from a checkout of the repository.
 uv run datasette --internal internal.db --root
 ```
 
-Follow the one-time sign-in link printed in the terminal. Choose **Manage files** on the homepage or open `/-/files`. Drop a file into **My Files** and click **Upload**. To try importing a CSV, add `--create birds.db` to the command so you have a writable target database.
+Follow the one-time sign-in link printed in the terminal. Choose **Manage files** from the app menu in the top right of any page or open `/-/files`. Drop a file into **My Files** and click **Upload**. To try importing a CSV, add `--create birds.db` to the command so you have a writable target database.
 
 **Keep using the same `--internal` database when you restart.** By default, this plugin stores the file catalog and the uploaded bytes in that database. If you omit `--internal`, Datasette normally uses a temporary database and uploads disappear when it stops. With external storage, the bytes can survive but the catalog and file references disappear.
 

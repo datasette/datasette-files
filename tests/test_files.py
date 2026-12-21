@@ -837,24 +837,25 @@ async def test_search_json_exact_file_id_respects_source_filter(
     assert response.json()["files"] == []
 
 
-# --- Homepage action ---
+# --- App menu ---
 
 
 @pytest.mark.asyncio
-async def test_homepage_action_with_browse_permission(datasette_browse_allowed):
-    """Homepage shows 'Manage files' action when actor has files-browse permission."""
-    ds = datasette_browse_allowed
-    response = await ds.client.get("/")
+@pytest.mark.parametrize("path", ["/", "/-/plugins"])
+async def test_manage_files_in_app_menu(datasette_browse_allowed, path):
+    response = await datasette_browse_allowed.client.get(path)
     assert response.status_code == 200
-    assert "Manage files" in response.text
-    assert "/-/files" in response.text
+    menu = response.text.split('class="nav-menu-inner', 1)[1].split("</details>", 1)[0]
+    assert 'href="/-/files"' in menu
+    assert "Manage files" in menu
+    # No duplicate in the homepage actions menu.
+    assert response.text.count("Manage files") == 1
 
 
 @pytest.mark.asyncio
-async def test_homepage_action_without_permission(datasette_with_files):
-    """Homepage does not show 'Manage files' action without files-browse permission."""
-    ds = datasette_with_files
-    response = await ds.client.get("/")
+@pytest.mark.parametrize("path", ["/", "/-/plugins"])
+async def test_manage_files_hidden_without_permission(datasette_with_files, path):
+    response = await datasette_with_files.client.get(path)
     assert response.status_code == 200
     assert "Manage files" not in response.text
 

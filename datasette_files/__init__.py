@@ -1689,15 +1689,10 @@ def file_actions(datasette, actor, file, preview_bytes):
 
 
 @hookimpl
-async def homepage_actions(datasette, actor, request):
+async def menu_links(datasette, actor):
     if await has_library_access(datasette, actor):
-        return [
-            {
-                "href": datasette.urls.path("/-/files"),
-                "label": "Manage files",
-                "description": "Browse and manage uploaded files",
-            }
-        ]
+        return [{"href": datasette.urls.path("/-/files"), "label": "Manage files"}]
+    return []
 
 
 @hookimpl
