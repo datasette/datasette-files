@@ -259,6 +259,7 @@
       MOCK_FOLDERS.personal_folder_id = null;
       MOCK_FOLDERS.default_source = null;
       MOCK_FOLDERS.upload_sources = ["disk", "archive"];
+      MOCK_FOLDERS.folders.push({ id: "legacy", name: "Legacy", can_upload: true, legacy_slug: "disk" });
       const promise = openFilePicker({ column: "file" });
       const picker = document.querySelector("datasette-file-picker");
       await waitFor(picker, ".upload-section:not([hidden])");
@@ -267,6 +268,14 @@
       assert(!folder.value && folder.required, "no default folder requires a choice");
       assert(!source.value && source.required && !source.disabled, "ambiguous storage requires a choice");
       assert(source.options.length === 3, "storage selector offers the placeholder and two writable sources");
+      const filter = picker.shadowRoot.querySelector(".folder-filter");
+      filter.value = "legacy";
+      filter.dispatchEvent(new Event("change"));
+      assert(folder.value === "legacy" && source.disabled && source.closest("label").hidden, "legacy folder uses its mapped source");
+      filter.value = "folder-3";
+      filter.dispatchEvent(new Event("change"));
+      assert(!source.disabled && source.required && !source.closest("label").hidden, "switching back to a new folder restores the storage choice");
+      MOCK_FOLDERS.folders.pop();
       MOCK_FOLDERS.personal_folder_id = "folder-1";
       MOCK_FOLDERS.default_source = "internal";
       MOCK_FOLDERS.upload_sources = ["internal"];

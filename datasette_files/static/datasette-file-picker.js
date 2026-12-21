@@ -442,6 +442,8 @@ class DatasetteFilePicker extends HTMLElement {
       clearTimeout(this._searchTimer);
       const preferred = this._folderFilter.value || this._personalFolderId;
       this._folderSelect.value = this._uploadableIds.has(preferred) ? preferred : "";
+      // Programmatic selection must also update the storage selector.
+      this._folderSelect.dispatchEvent(new Event("change"));
       this._doSearch(this._searchInput.value.trim());
     });
 
