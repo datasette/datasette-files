@@ -1867,6 +1867,9 @@ async def test_csv_file_actions_suggests_import(upload_dir):
     assert response.status_code == 200
     assert "Import as table" in response.text
     assert f"/-/files/import/{file_id}" in response.text
+    assert 'aria-haspopup="menu"' in response.text
+    assert f'href="/-/files/import/{file_id}" role="menuitem"' in response.text
+    assert '<span class="dropdown-description">' in response.text
 
 
 @pytest.mark.asyncio
