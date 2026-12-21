@@ -2,6 +2,8 @@
 
 import asyncio
 from dataclasses import dataclass
+import hashlib
+import re
 import secrets
 import time
 from typing import BinaryIO
@@ -60,6 +62,7 @@ class Upload:
     actor_id: str | None
     legacy: bool
     expires: float
+    batch_id: str | None = None
     meta: FileMetadata | None = None
     staged: BinaryIO | None = None
     busy: bool = False
@@ -101,8 +104,8 @@ class Upload:
             conn.execute(
                 """INSERT INTO datasette_files
                     (id, folder_id, owner_id, source_id, path, filename,
-                     content_type, content_hash, size, uploaded_by)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     content_type, content_hash, size, uploaded_by, batch_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     self.file_id,
                     self.folder_id,
@@ -114,6 +117,7 @@ class Upload:
                     self.meta.content_hash,
                     self.meta.size,
                     self.actor_id,
+                    self.batch_id,
                 ),
             )
 
@@ -136,6 +140,7 @@ async def _prepare(
     source_slug,
     legacy=False,
     size=None,
+    batch_key=None,
 ):
     state = ds._files_state
     if folder_id is None:
@@ -180,6 +185,14 @@ async def _prepare(
         if not legacy and size > maximum:
             raise FileTooLarge.for_limit(maximum)
     actor_id = (actor or {}).get("id")
+    batch_id = None
+    if batch_key is not None:
+        if not isinstance(batch_key, str) or not re.fullmatch(
+            "[0-9a-f]{32}", batch_key
+        ):
+            raise ValueError("Expected a 32-character hexadecimal batch key")
+        # A link to a batch should not let another uploader append files to it.
+        batch_id = hashlib.sha256(f"{actor_id}:{batch_key}".encode()).hexdigest()[:32]
     return Upload(
         source_slug,
         folder_id,
@@ -189,6 +202,7 @@ async def _prepare(
         actor_id if actor_id != "" else None,
         mapped,
         time.monotonic() + _UPLOAD_TOKEN_TTL,
+        batch_id=batch_id,
     )
 
 
@@ -201,6 +215,7 @@ async def create_file(
     content_type="application/octet-stream",
     folder_id=None,
     source_slug=None,
+    batch_key=None,
 ):
     """Store an async stream of bytes using the same rules as a browser upload."""
     from . import File
@@ -214,6 +229,7 @@ async def create_file(
         content_type=content_type,
         folder_id=folder_id,
         source_slug=source_slug,
+        batch_key=batch_key,
     )
     storage = datasette._files_state.sources[upload.source]
     limit = storage.capabilities.max_file_size or DEFAULT_MAX_FILE_SIZE
@@ -281,6 +297,7 @@ async def upload_prepare(request, datasette):
             source_slug=legacy_slug or body.get("source_slug"),
             folder_id=body.get("folder_id"),
             legacy=bool(legacy_slug and body.get("folder_id") is None),
+            batch_key=body.get("batch_key"),
         )
     except Forbidden as ex:
         return error(str(ex), 403)
@@ -401,6 +418,8 @@ async def upload_complete(request, datasette):
     }
     if await can_folder(datasette, request.actor, upload.folder_id):
         result["folder_id"] = upload.folder_id
+    if upload.batch_id:
+        result["batch_id"] = upload.batch_id
     result["url"] = datasette.urls.path(f"/-/files/{upload.file_id}")
     for key in ("download", "thumbnail"):
         result[key + "_url"] = result["url"] + "/" + key

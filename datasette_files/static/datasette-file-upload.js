@@ -1,4 +1,4 @@
-import { loadFolders, uploadDestination, uploadFile, uploadOptions } from "./files-api.js";
+import { filesUrl, loadFolders, uploadDestination, uploadFile, uploadOptions } from "./files-api.js";
 
 // <datasette-file-upload> web component
 // Drag-and-drop multi-file upload area with progress bars.
@@ -385,6 +385,9 @@ class DatasetteFileUpload extends HTMLElement {
     this._uploading = true;
     const pending = this._files.filter(f => f.status === 'pending');
     this._renderFileList();
+    const random = crypto.getRandomValues(new Uint8Array(16));
+    destination.batch_key = Array.from(random, n => n.toString(16).padStart(2, "0")).join("");
+    let batchId;
 
     for (const entry of pending) {
       entry.status = 'uploading';
@@ -400,6 +403,7 @@ class DatasetteFileUpload extends HTMLElement {
         entry.status = 'done';
         entry.progress = 100;
         entry.fileId = uploaded.id;
+        batchId = uploaded.batch_id;
         this._renderFileList();
 
       } catch (err) {
@@ -415,10 +419,18 @@ class DatasetteFileUpload extends HTMLElement {
     this._storage.disabled = !chooseStorage;
     this._renderFileList();
 
-    // If all done, reload after a short delay to show updated file list
-    const allDone = this._files.every(f => f.status === 'done');
-    if (allDone && this._files.length > 0) {
-      setTimeout(() => location.reload(), 800);
+    const count = pending.filter(entry => entry.status === "done").length;
+    if (!count) return;
+    const url = filesUrl + "/search?batch_id=" + encodeURIComponent(batchId);
+    if (this._files.every(entry => entry.status === "done")) {
+      if (count > 1 && batchId) location.assign(url);
+      else location.reload();
+    } else if (batchId) {
+      // Keep failures visible while giving the user access to successful uploads.
+      const link = document.createElement("a");
+      link.href = url;
+      link.textContent = `View ${count} uploaded file${count === 1 ? "" : "s"}`;
+      this.append(link);
     }
   }
 }

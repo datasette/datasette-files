@@ -68,6 +68,9 @@
     <tr><th>Uploaded By</th><td>{{ file.uploaded_by }}</td></tr>
     {% endif %}
     <tr><th>Created</th><td>{{ file.created_at }}</td></tr>
+    {% if file.batch_id %}
+    <tr><th>Upload</th><td><a href="{{ urls.path('/-/files/search') }}?batch_id={{ file.batch_id|urlencode }}">Files in this upload</a></td></tr>
+    {% endif %}
 </table>
 
 {% if file.content_type and file.content_type.startswith("image/") %}

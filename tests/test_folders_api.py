@@ -375,3 +375,31 @@ async def test_stale_write_after_move(ds, monkeypatch, action, body):
     assert (
         await db.execute("select content from datasette_files_blobs")
     ).single_value() == b"protected"
+
+
+async def test_batch_search_and_permissions(ds):
+    key = "a" * 32
+    bad = await post(ds, PREPARE, filename="sample.txt", batch_key="invalid")
+    assert bad.status_code == 400
+    uploaded = []
+    for actor, name in (
+        (ALICE, "birds.csv"),
+        (ALICE, "counts.csv"),
+        (BOB, "birds.csv"),
+    ):
+        prepared = await post(ds, PREPARE, actor, filename=name, batch_key=key)
+        upload = prepared.json()
+        assert (await stage(ds, upload, actor)).status_code == 200
+        result = await post(
+            ds, upload["complete_url"], actor, **upload["upload_fields"]
+        )
+        uploaded.append(result.json()["file"])
+    first, second, private = uploaded
+    assert first["batch_id"] == second["batch_id"] != private["batch_id"]
+    await create_file(ds, actor=ALICE, filename="birds.csv", stream=chunks(b"other"))
+    url = "/-/files/search.json?batch_id=" + first["batch_id"]
+    results = (await get(ds, url)).json()
+    assert {f["id"] for f in results["files"]} == {first["id"], second["id"]}
+    assert (await get(ds, url + "&q=birds")).json()["total"] == 1
+    assert (await get(ds, url, BOB)).json()["total"] == 0
+    assert "Files in this upload" in (await get(ds, first["url"])).text

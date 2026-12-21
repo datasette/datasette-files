@@ -486,6 +486,10 @@ def startup(datasette):
 
         # Migrate pre-existing databases
         await _ensure_column(db, "datasette_files", "search_text", "TEXT DEFAULT ''")
+        await _ensure_column(db, "datasette_files", "batch_id", "TEXT")
+        await db.execute_write(
+            "CREATE INDEX IF NOT EXISTS datasette_files_batch ON datasette_files(batch_id) WHERE batch_id IS NOT NULL"
+        )
         await _ensure_column(db, "datasette_files_thumbnails", "cache_key", "TEXT")
 
         # Collect storage types from plugins

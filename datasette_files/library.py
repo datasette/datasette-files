@@ -268,13 +268,25 @@ async def file_move(request, datasette):
 
 
 async def _visible_files(
-    ds, actor, *, folder_id="", source="", q="", cursor=None, offset=0
+    ds,
+    actor,
+    *,
+    folder_id="",
+    source="",
+    q="",
+    batch_id="",
+    cursor=None,
+    offset=0,
+    ids_only_limit=None,
 ):
     """One permission-filtered relation for totals, keyset pagination and FTS."""
     db = ds.get_internal_database()
     allowed = await ds.allowed_resources_sql(actor=actor, action="files-view")
     params = dict(allowed.params)
     conditions = ["1"]
+    if batch_id:
+        conditions.append("f.batch_id = :df_batch")
+        params["df_batch"] = batch_id
     if folder_id:
         if not await can_folder(ds, actor, folder_id):
             return [], 0, None
@@ -302,8 +314,14 @@ async def _visible_files(
         {join}
         WHERE {" AND ".join(conditions)}
     """
-    total = (await db.execute("SELECT count(*) " + relation, params)).first()[0]
     key, op, order = ("fts.rank", ">", "ASC") if fts else ("f.created_at", "<", "DESC")
+    if ids_only_limit:
+        rows = await db.execute(
+            f"SELECT f.id {relation} ORDER BY {key} {order}, f.id {order} LIMIT :df_limit",
+            {**params, "df_limit": ids_only_limit},
+        )
+        return [row[0] for row in rows.rows], len(rows.rows), None
+    total = (await db.execute("SELECT count(*) " + relation, params)).first()[0]
     if cursor:
         try:
             value, file_id = urlsafe_components(cursor)
@@ -344,16 +362,20 @@ async def search_files(request, datasette):
     q = request.args.get("q", "").strip()
     source = request.args.get("source", "").strip()
     folder = request.args.get("folder_id", "").strip()
+    batch_id = request.args.get("batch_id", "").strip()
     files, total, next_value = await _visible_files(
         datasette,
         request.actor,
         q=q,
         source=source,
         folder_id=folder,
+        batch_id=batch_id,
         cursor=request.args.get("_next"),
     )
     sources = sorted(await _folder_ids(datasette, request.actor, "files-browse"))
     data = dict(q=q, files=files, sources=sources, total=total, next=next_value)
+    if batch_id:
+        data["batch_id"] = batch_id
     if request.path.endswith(".json"):
         return Response.json(dict(data, source=source, folder_id=folder))
     context = await folder_context(datasette, request.actor)
@@ -395,6 +417,7 @@ async def source_files(request, datasette):
             "files_source.html",
             dict(
                 source_slug=slug,
+                folder_filter=folder,
                 files=files,
                 page=page,
                 total=total,
@@ -432,6 +455,7 @@ async def files_index(request, datasette):
     ]
     data.update(
         selected_folder=folder,
+        folder_filter=selected,
         files=files,
         total=total,
         page=page,
