@@ -959,6 +959,8 @@ def test_thumbnail_safety_defaults_are_shared():
     from datasette_files.pillow_thumbnails import PillowThumbnailGenerator
 
     generator = PillowThumbnailGenerator()
+    # Common 4032 × 3024 phone photos slightly exceed 12 million pixels.
+    assert base.DEFAULT_THUMBNAIL_MAX_PIXELS == 15_000_000
     assert generator.max_pixels == base.DEFAULT_THUMBNAIL_MAX_PIXELS
     assert generator.memory_limit_bytes == base.DEFAULT_THUMBNAIL_MEMORY_LIMIT_BYTES
 

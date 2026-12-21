@@ -7,7 +7,7 @@ from typing import Optional, AsyncIterator
 # Thumbnail resource-safety defaults, shared by the coordinator and the
 # built-in Pillow generator so documented and enforced limits cannot drift.
 DEFAULT_THUMBNAIL_MAX_SOURCE_BYTES = 10 * 1024 * 1024
-DEFAULT_THUMBNAIL_MAX_PIXELS = 12_000_000
+DEFAULT_THUMBNAIL_MAX_PIXELS = 15_000_000
 DEFAULT_THUMBNAIL_CONCURRENCY = 1
 DEFAULT_THUMBNAIL_TIMEOUT_SECONDS = 10.0
 DEFAULT_THUMBNAIL_MEMORY_LIMIT_BYTES = 128 * 1024 * 1024

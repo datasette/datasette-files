@@ -434,7 +434,7 @@ Thumbnail work has limits separate from the upload size limit. These defaults ar
 plugins:
   datasette-files:
     thumbnail_max_source_bytes: 10485760       # 10 MB
-    thumbnail_max_pixels: 12000000             # 12 megapixels
+    thumbnail_max_pixels: 15000000             # 15 megapixels
     thumbnail_concurrency: 1
     thumbnail_timeout_seconds: 10
     thumbnail_process_memory_limit_bytes: 134217728  # 128 MB
@@ -449,7 +449,7 @@ plugins:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `thumbnail_max_source_bytes` | 10 MB | Skip generation before reading a larger source file |
-| `thumbnail_max_pixels` | 12,000,000 | Built-in generator only: reject raster images whose decoded width × height is larger |
+| `thumbnail_max_pixels` | 15,000,000 | Built-in generator only: reject raster images whose decoded width × height is larger |
 | `thumbnail_concurrency` | 1 | Maximum number of files being read and rendered concurrently |
 | `thumbnail_timeout_seconds` | 10 | Per-generator timeout, including the built-in worker |
 | `thumbnail_process_memory_limit_bytes` | 128 MB | Built-in generator only: address-space limit for the Pillow subprocess on Linux |
