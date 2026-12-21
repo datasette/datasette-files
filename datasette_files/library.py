@@ -374,9 +374,13 @@ async def _visible_files(
         conditions.append("s.slug = :df_source")
         params["df_source"] = source
     fts = bool(q and not FILE_ID_RE.fullmatch(q))
-    join = ""
+    from_sql = "datasette_files f"
     if fts:
-        join = "JOIN datasette_files_fts fts ON fts.rowid = f.rowid"
+        # Run MATCH once. Otherwise SQLite may repeat it for every file
+        # in the folder before returning the full selection.
+        from_sql = (
+            "datasette_files_fts fts CROSS JOIN datasette_files f ON f.rowid = fts.rowid"
+        )
         conditions.append("datasette_files_fts MATCH :df_terms")
         params["df_terms"] = " OR ".join(
             '"{}"*'.format(t.replace('"', '""')) for t in q.split()
@@ -385,11 +389,10 @@ async def _visible_files(
         conditions.append("f.id = :df_id")
         params["df_id"] = q
     relation = f"""
-        FROM datasette_files f
+        FROM {from_sql}
         JOIN ({allowed.sql}) allowed ON allowed.parent = f.folder_id AND allowed.child = f.id
         JOIN datasette_files_sources s ON s.id = f.source_id
         JOIN datasette_files_folders d ON d.id = f.folder_id
-        {join}
         WHERE {" AND ".join(conditions)}
     """
     key, op, order = ("fts.rank", ">", "ASC") if fts else ("f.created_at", "<", "DESC")
