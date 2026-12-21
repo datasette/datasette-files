@@ -2,8 +2,52 @@
 
 {% block title %}{{ file.filename }}{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'files.css') }}">
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'folders.js') }}"></script>
+{% endblock %}
+
 {% block content %}
+{% set index_url = urls.path('/-/files') %}
+<div class="dsf-page">
+<nav class="dsf-location" aria-label="File location">
+    <a href="{{ index_url }}">Files</a>
+    {% if file.folder_name and file.folder_id %}
+    <span aria-hidden="true">/</span>
+    <a href="{{ index_url }}?folder_id={{ file.folder_id|urlencode }}">{{ file.folder_name }}</a>
+    {% endif %}
+</nav>
+<div class="dsf-bar">
 <h1>{{ file.filename }}</h1>
+{% set destinations = folders|selectattr('can_upload')|rejectattr('id', 'equalto', file.folder_id|default(''))|list %}
+{% if can_move and destinations %}
+<button type="button" class="dsf-button" data-open="dsf-move">Move to folder</button>
+<dialog class="datasette-modal dsf-dialog" id="dsf-move" aria-labelledby="dsf-move-title">
+    <form action="{{ urls.path('/-/files/' ~ file.id ~ '/-/move') }}" method="post" data-index="{{ index_url }}" data-expected="{{ expected_folder_id|tojson|forceescape }}">
+        <div class="modal-header">
+            <h2 class="modal-title" id="dsf-move-title">Move to folder</h2>
+        </div>
+        <div class="modal-body">
+            <p><strong>{{ file.filename }}</strong>{% if file.folder_name %} is in {{ file.folder_name }}{% endif %}</p>
+            <label>Destination
+                <select name="folder_id" required autofocus>
+                    <option value="">Choose a folder</option>
+                    {% for folder in destinations %}
+                    <option value="{{ folder.id }}">{{ folder.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <p class="message-warning">People who can view files in <strong data-folder-name>the destination folder</strong> may gain access. People who rely on the current folder for access may lose it.</p>
+            <p class="message-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="modal-btn modal-btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="modal-btn modal-btn-primary">Move file</button>
+        </div>
+    </form>
+</dialog>
+{% endif %}
+</div>
 
 {% set action_links = file_actions() %}
 {% if action_links %}
@@ -35,11 +79,14 @@
 </div>
 {% endif %}
 
-<table>
+<table class="dsf-file-info">
     <tr><th>File ID</th><td>{{ file.id }}</td></tr>
     <tr><th>Filename</th><td>{{ file.filename }}</td></tr>
     <tr><th>Content Type</th><td>{{ file.content_type or "unknown" }}</td></tr>
     <tr><th>Size</th><td>{{ file.size }} bytes</td></tr>
+    {% if file.source_slug %}
+    <tr><th>Storage</th><td>{{ file.source_slug }}{% if storage_type %} ({{ "SQLite BLOB" if storage_type == "sqlite" else storage_type }}){% endif %}</td></tr>
+    {% endif %}
     {% if file.content_hash %}
     <tr><th>Content Hash</th><td>{{ file.content_hash }}</td></tr>
     {% endif %}
@@ -50,7 +97,7 @@
 </table>
 
 {% if file.content_type and file.content_type.startswith("image/") %}
-<p><img src="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}" alt="{{ file.filename }}" style="max-width: 600px;"></p>
+<p><img src="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}" alt="{{ file.filename }}" style="max-width: min(100%, 600px);"></p>
 {% endif %}
 
 <p><a href="{{ urls.path('/-/files/' ~ file.id ~ '/download') }}">Download {{ file.filename }}</a></p>
@@ -62,4 +109,5 @@
 {% else %}
 <p><em>No search text set.</em></p>
 {% endif %}
+</div>
 {% endblock %}

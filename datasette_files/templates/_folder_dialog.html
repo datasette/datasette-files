@@ -1,0 +1,28 @@
+<dialog class="datasette-modal dsf-dialog" id="{{ dialog_id }}" aria-labelledby="{{ dialog_id }}-title">
+    <form action="{{ action_url }}" method="post" data-index="{{ index_url }}">
+        <div class="modal-header">
+            <h2 class="modal-title" id="{{ dialog_id }}-title">{{ dialog_title }}</h2>
+        </div>
+        <div class="modal-body">
+            {% if not editing or (editing.can_manage and not editing.is_personal) %}
+            <label>Folder name
+                <input type="text" name="name" value="{{ editing.name if editing else '' }}" autocomplete="off" required autofocus>
+            </label>
+            {% else %}
+            <p><strong>{{ editing.name }}</strong></p>
+            {% endif %}
+            {% if editing %}
+            <div class="dsf-folder-id">Folder ID <code>{{ editing.id }}</code></div>
+            {% endif %}
+            <p class="message-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-footer">
+            {% if not editing or (editing.can_manage and not editing.is_personal) %}
+            <button type="button" class="modal-btn modal-btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="modal-btn modal-btn-primary">{{ submit_label }}</button>
+            {% else %}
+            <button type="button" class="modal-btn modal-btn-ghost" data-close>Close</button>
+            {% endif %}
+        </div>
+    </form>
+</dialog>

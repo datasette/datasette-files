@@ -1,35 +1,98 @@
 {% extends "base.html" %}
 
-{% block title %}Files{% endblock %}
+{% block title %}{% if selected_folder %}{{ selected_folder.name }} · {% endif %}Files{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ urls.static_plugins('datasette-files', 'files.css') }}">
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'folders.js') }}"></script>
+<script type="module" src="{{ urls.static_plugins('datasette-files', 'datasette-file-upload.js') }}"></script>
+{% endblock %}
 
 {% block content %}
-<h1>Files</h1>
+{% set index_url = urls.path('/-/files') %}
+<div class="dsf-page">
+    <div class="dsf-bar">
+        <h1>Files</h1>
+        <form class="dsf-search" action="{{ urls.path('/-/files/search') }}" method="get" role="search">
+            {% if selected_folder %}<input type="hidden" name="folder_id" value="{{ selected_folder.id }}">{% endif %}
+            <input type="search" name="q" aria-label="Search files" placeholder="Search {{ selected_folder.name if selected_folder else 'all files' }}…">
+            <button type="submit" class="dsf-button">Search</button>
+        </form>
+    </div>
+    <div class="dsf-layout">
+        <aside>
+            <nav aria-label="File folders" class="dsf-folders">
+                <a href="{{ index_url }}"{% if not selected_folder %} aria-current="page"{% endif %}>
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <path d="M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"/>
+                    </svg>
+                    All files
+                </a>
+                {% for folder in folders %}
+                <a href="{{ index_url }}?folder_id={{ folder.id|urlencode }}"{% if selected_folder and selected_folder.id == folder.id %} aria-current="page"{% endif %}>
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>
+                    </svg>
+                    <span>{{ folder.name }}</span><small>{{ folder.file_count }}</small>
+                </a>
+                {% endfor %}
+            </nav>
+            {% if can_create %}
+            <button type="button" class="dsf-button dsf-new" data-open="dsf-create"><span aria-hidden="true">＋</span> New folder</button>
+            {% set dialog_id = 'dsf-create' %}
+            {% set dialog_title = 'New folder' %}
+            {% set action_url = urls.path('/-/files/folders/-/create') %}
+            {% set submit_label = 'Create folder' %}
+            {% include "_folder_dialog.html" %}
+            {% endif %}
+        </aside>
+        <div class="dsf-main">
+            <div class="dsf-bar">
+                <h2>{{ selected_folder.name if selected_folder else "All files" }}</h2>
+                {% if selected_folder %}
+                <button type="button" class="dsf-button" data-open="dsf-settings">Folder settings</button>
+                {% set dialog_id = 'dsf-settings' %}
+                {% set dialog_title = 'Folder settings' %}
+                {% set action_url = urls.path('/-/files/folders/' ~ selected_folder.id ~ '/-/rename') %}
+                {% set submit_label = 'Rename folder' %}
+                {% set editing = selected_folder %}
+                {% include "_folder_dialog.html" %}
+                {% endif %}
+            </div>
 
-<form action="{{ urls.path('/-/files/search') }}" method="get" style="margin-bottom: 1.5em;">
-    <p>
-        <input type="search" name="q" placeholder="Search filenames..." style="width: 300px; padding: 6px;">
-        <button type="submit">Search</button>
-    </p>
-</form>
+            {% set may_upload = selected_folder.can_upload if selected_folder else folders|selectattr('can_upload')|list %}
+            {% if may_upload %}
+                {% if upload_sources %}
+                {% if warning %}<p class="message-warning">{{ warning }}</p>{% endif %}
+                <datasette-file-upload{% if selected_folder %} folder-id="{{ selected_folder.id }}"{% endif %}{% if warning %} warning-shown{% endif %}></datasette-file-upload>
+                {% else %}
+                <p class="message-warning">Uploads are disabled because there is no writable storage source.</p>
+                {% endif %}
+            {% endif %}
 
-{% if sources %}
-<table>
-    <thead>
-        <tr>
-            <th>Source</th>
-            <th>Files</th>
-        </tr>
-    </thead>
-    <tbody>
+            {% if files %}
+            <p class="dsf-count">{{ total }} file{{ "s" if total != 1 else "" }}</p>
+            {% set show_folder = not selected_folder %}
+            {% include "_files_table.html" %}
+            {% if total_pages > 1 %}
+            {% set page_url = index_url ~ '?' ~ ('folder_id=' ~ (selected_folder.id|urlencode) ~ '&' if selected_folder else '') ~ 'page=' %}
+            <nav class="dsf-pagination" aria-label="Pages">
+                {% if page > 1 %}<a href="{{ page_url }}{{ page - 1 }}">Previous</a>{% endif %}
+                Page {{ page }} of {{ total_pages }}
+                {% if page < total_pages %}<a href="{{ page_url }}{{ page + 1 }}">Next</a>{% endif %}
+            </nav>
+            {% endif %}
+            {% else %}
+            <p class="dsf-count">{{ "No files in this folder." if selected_folder else "No files yet." }}</p>
+            {% endif %}
+        </div>
+    </div>
+    {% if sources %}
+    <details class="dsf-sources">
+        <summary>Browse by storage source</summary>
         {% for source in sources %}
-        <tr>
-            <td><a href="{{ urls.path('/-/files/source/' ~ source.slug) }}">{{ source.slug }}</a></td>
-            <td>{{ source.file_count }}</td>
-        </tr>
+        <a href="{{ urls.path('/-/files/source/' ~ source.slug) }}">{{ source.slug }}</a>
         {% endfor %}
-    </tbody>
-</table>
-{% else %}
-<p>No sources available.</p>
-{% endif %}
+    </details>
+    {% endif %}
+</div>
 {% endblock %}

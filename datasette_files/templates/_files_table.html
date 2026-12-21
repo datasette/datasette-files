@@ -1,9 +1,10 @@
 {% if files %}
-<style>.files-listing td, .files-listing th { padding: 0.4em 0.5em; } .files-listing th { font-weight: bold; } .files-listing td:last-child, .files-listing th:last-child { padding-right: 0; }</style>
+<div class="dsf-table-wrap">
 <table class="files-listing">
     <thead>
         <tr>
             <th>Filename</th>
+            {% if show_folder|default(true) %}<th>Folder</th>{% endif %}
             <th>Type</th>
             <th>Size</th>
             {% if show_source %}<th>Source</th>{% endif %}
@@ -15,16 +16,20 @@
         <tr>
             <td>
                 <a href="{{ urls.path('/-/files/' ~ file.id) }}">
-                <img src="{{ urls.path('/-/files/' ~ file.id ~ '/thumbnail') }}" alt="{{ file.filename }}" loading="lazy" style="width:60px;height:40px;object-fit:contain;vertical-align:middle;border-radius:2px;margin-right:6px;">
+                    <img src="{{ urls.path('/-/files/' ~ file.id ~ '/thumbnail') }}" alt="" loading="lazy">
                     {{ file.filename }}
                 </a>
             </td>
-            <td>{{ file.content_type or "" }}</td>
-            <td>{{ file.size }} bytes</td>
+            {% if show_folder|default(true) %}
+            <td class="dsf-folder">{% if file.folder_id and file.folder_name %}<a href="{{ urls.path('/-/files') }}?folder_id={{ file.folder_id|urlencode }}">{{ file.folder_name }}</a>{% endif %}</td>
+            {% endif %}
+            <td class="dsf-type">{{ file.content_type or "" }}</td>
+            <td class="dsf-size">{{ file.size }} bytes</td>
             {% if show_source %}<td><a href="{{ urls.path('/-/files/source/' ~ file.source_slug) }}">{{ file.source_slug }}</a></td>{% endif %}
-            <td>{{ file.created_at }}</td>
+            <td class="dsf-date">{{ file.created_at }}</td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
+</div>
 {% endif %}

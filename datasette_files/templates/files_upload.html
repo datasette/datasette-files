@@ -5,6 +5,7 @@
 {% block content %}
 <h1>Upload to {{ source_slug }}</h1>
 
+{% if warning %}<p class="message-warning">{{ warning }}</p>{% endif %}
 <datasette-file-upload source="{{ source_slug }}"></datasette-file-upload>
 
 <script type="module" src="{{ urls.static_plugins('datasette-files', 'datasette-file-upload.js') }}"></script>
