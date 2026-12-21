@@ -2,6 +2,16 @@ from datasette.app import Datasette
 import asyncio
 import json
 import pytest
+import pytest_asyncio
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def finish_thumbnail_tasks():
+    # Let any image worker finish before pytest closes this test's event loop.
+    from datasette_files import _drain_eager_thumbnails
+
+    yield
+    await _drain_eager_thumbnails()
 
 
 @pytest.fixture
